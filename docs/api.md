@@ -178,8 +178,8 @@ Devuelve la regla dinámica vigente y el historial completo de versiones inmutab
       "precio_por_kilometro_pesos": "600",
       "precio_por_minuto_pesos": "120",
       "multiplicador_minimo": 0.75,
-      "multiplicador_maximo": 2.0,
-      "lluvia_con_precipitacion": 1.1,
+      "multiplicador_maximo": 5.0,
+      "lluvia_con_precipitacion": 2.0,
       "lluvia_sin_precipitacion": 1.0,
       "disponibilidad": [
         { "hasta": 0, "multiplicador": 1.3 },
@@ -190,7 +190,7 @@ Devuelve la regla dinámica vigente y el historial completo de versiones inmutab
         { "hasta": null, "multiplicador": 1.3 }
       ],
       "horario": {
-        "MADRUGADA": 1.0,
+        "MADRUGADA": 1.3,
         "MANANA": 1.0,
         "SIESTA": 0.95,
         "TARDE": 1.05,

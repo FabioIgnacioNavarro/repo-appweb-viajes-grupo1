@@ -16,8 +16,8 @@ ALTER TABLE tarifa.regla_tarifa ADD COLUMN IF NOT EXISTS autor_id TEXT NOT NULL 
 CREATE UNIQUE INDEX IF NOT EXISTS ux_regla_tarifa_activa ON tarifa.regla_tarifa (activa) WHERE activa = TRUE;
 
 INSERT INTO tarifa.regla_tarifa (version, tarifa_base_pesos, precio_por_kilometro_pesos, precio_por_minuto_pesos, multiplicador_minimo_escalado, multiplicador_maximo_escalado, factores)
-VALUES (1, 1000, 600, 120, 7500, 20000,
-  '{"lluvia_con_precipitacion_escalado":11000,"lluvia_sin_precipitacion_escalado":10000,"disponibilidad":[{"hasta":0,"multiplicadorEscalado":13000},{"hasta":2,"multiplicadorEscalado":12000},{"hasta":5,"multiplicadorEscalado":11000},{"hasta":11,"multiplicadorEscalado":10000},{"hasta":9007199254740991,"multiplicadorEscalado":9000}],"demanda_por_mil":[{"hasta":999,"multiplicadorEscalado":10000},{"hasta":1999,"multiplicadorEscalado":11000},{"hasta":2999,"multiplicadorEscalado":12000},{"hasta":9007199254740991,"multiplicadorEscalado":13000}],"horario":{"MADRUGADA":10000,"MANANA":10000,"SIESTA":9500,"TARDE":10500,"NOCHE":11000}}'::jsonb)
+VALUES (1, 1000, 600, 120, 7500, 50000,
+  '{"lluvia_con_precipitacion_escalado":20000,"lluvia_sin_precipitacion_escalado":10000,"disponibilidad":[{"hasta":0,"multiplicadorEscalado":13000},{"hasta":2,"multiplicadorEscalado":12000},{"hasta":5,"multiplicadorEscalado":11000},{"hasta":11,"multiplicadorEscalado":10000},{"hasta":9007199254740991,"multiplicadorEscalado":9000}],"demanda_por_mil":[{"hasta":999,"multiplicadorEscalado":10000},{"hasta":1999,"multiplicadorEscalado":11000},{"hasta":2999,"multiplicadorEscalado":12000},{"hasta":9007199254740991,"multiplicadorEscalado":13000}],"horario":{"MADRUGADA":13000,"MANANA":10000,"SIESTA":9500,"TARDE":10500,"NOCHE":11000}}'::jsonb)
 ON CONFLICT (version) DO NOTHING;
 
 CREATE TABLE IF NOT EXISTS tarifa.zona_tarifaria (
