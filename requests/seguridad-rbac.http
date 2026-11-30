@@ -14,6 +14,8 @@
 
 ### ----------------------------------------------------------------------------
 ### SECCIÓN 0: Inspección del Emulador de Identidad (JWKS y Tokens)
+# Ejecutar las peticiones 0.5 a 0.7 antes de las pruebas protegidas y repetirlas
+# si se reinicia auth-emulator: cada token queda firmado con la clave actual.
 ### ----------------------------------------------------------------------------
 
 ### 0.1 Health check del emulador de auth
@@ -34,7 +36,7 @@ POST {{auth}}/auth/token
 Content-Type: application/json
 
 {
-  "id_usuario": "usr-pasajero-demo-1",
+  "id_usuario": "22222222-2222-4222-8222-222222222222",
   "rol": "pasajero",
   "expira_en_segundos": 3600
 }
@@ -56,7 +58,7 @@ POST {{auth}}/auth/token
 Content-Type: application/json
 
 {
-  "id_usuario": "usr-admin-demo-1",
+  "id_usuario": "99999999-9999-4999-8999-999999999999",
   "rol": "administrador",
   "expira_en_segundos": 3600
 }
@@ -78,7 +80,7 @@ POST {{auth}}/auth/token
 Content-Type: application/json
 
 {
-  "id_usuario": "usr-pasajero-demo-1",
+  "id_usuario": "22222222-2222-4222-8222-222222222222",
   "rol": "pasajero",
   "expira_en_segundos": -60
 }
@@ -114,6 +116,40 @@ Content-Type: application/json
 {
   "latitud": -27.4510,
   "longitud": -58.9860
+}
+
+### 1.4 Dejar a Carlos fuera de línea para preparar una prueba de titularidad
+# Esperado: HTTP 200 OK con disponibilidad=false
+PATCH {{gateway}}/choferes/yo/disponibilidad
+Authorization: Bearer {{emitirTokenChofer.response.body.token}}
+Content-Type: application/json
+
+{
+  "disponibilidad": false
+}
+
+### 1.5 Ana solicita una estimación para crear un viaje de prueba
+# @name crearEstimacionRBAC
+# Esperado: HTTP 201 Created
+POST {{gateway}}/viajes/estimacion
+Authorization: Bearer {{emitirTokenPasajero.response.body.token}}
+Content-Type: application/json
+
+{
+  "origen": { "latitud": -27.4510, "longitud": -58.9860 },
+  "destino": { "latitud": -27.4598, "longitud": -58.9789 }
+}
+
+### 1.6 Ana confirma el viaje para la prueba de acceso por titularidad
+# @name crearViajeRBAC
+# Esperado: HTTP 201 Created. Como Carlos está fuera de línea, el viaje no se le asigna.
+POST {{gateway}}/viajes
+Authorization: Bearer {{emitirTokenPasajero.response.body.token}}
+Clave-Idempotencia: rbac-{{$guid}}
+Content-Type: application/json
+
+{
+  "id_estimacion": "{{crearEstimacionRBAC.response.body.id_estimacion}}"
 }
 
 
@@ -163,14 +199,14 @@ Content-Type: application/json
 GET {{gateway}}/reglas/demanda
 Authorization: Bearer {{emitirTokenChofer.response.body.token}}
 
-### 3.3 Violación de Propiedad de Recurso: Chofer intenta consultar viaje de otro chofer/pasajero
+### 3.3 Violación de Propiedad de Recurso: Chofer consulta el viaje real de Ana
 # Esperado: HTTP 403 Forbidden -> error.codigo = "VIAJE_NO_AUTORIZADO"
-GET {{gateway}}/viajes/viaje-privado-ajeno-999
+GET {{gateway}}/viajes/{{crearViajeRBAC.response.body.id_viaje}}
 Authorization: Bearer {{emitirTokenChofer.response.body.token}}
 
-### 3.4 Auditoría Administrativa Legítima: Rol ADMINISTRADOR tiene permiso de lectura
-# Esperado: Si el viaje existe retorna 200 OK, si no existe retorna 404 (NO retorna 403)
-GET {{gateway}}/viajes/viaje-privado-ajeno-999
+### 3.4 Acceso Administrativo Legítimo: ADMINISTRADOR puede leer el mismo viaje
+# Esperado: HTTP 200 OK para el mismo viaje real de Ana
+GET {{gateway}}/viajes/{{crearViajeRBAC.response.body.id_viaje}}
 Authorization: Bearer {{emitirTokenAdmin.response.body.token}}
 
 
