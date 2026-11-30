@@ -73,7 +73,7 @@ La suite completa incluye pruebas unitarias y de integración. Las pruebas que r
 
 ### 5. Ejecutar la demo reproducible por HTTP
 
-En VS Code, abrí `requests/flujo-e2e.http` con la extensión REST Client y ejecutá sus solicitudes en orden. El archivo indica cuándo copiar los identificadores que devuelve cada paso. Para la guía con tiempos, roles, precio dinámico, WebSocket, cobro, falla y seguridad, seguí [`docs/guion-demo.md`](docs/guion-demo.md).
+En VS Code, abrí `requests/flujo-e2e.http` con la extensión REST Client y ejecutá sus solicitudes en orden. El archivo indica cuándo copiar los identificadores que devuelve cada paso. Para seguir las pruebas como evaluador, consultá la [guía para levantar y probar Viapp](docs/guia-pruebas-docente.md); para una presentación breve, seguí el [guion de demostración](docs/guion-demo.md).
 
 ### Interfaz web unificada y desarrollo
 
@@ -218,6 +218,7 @@ En Visual Studio Code con la extensión *REST Client*:
 - [docs/backlog.md](docs/backlog.md): Estado detallado de las tareas y criterios de aceptación.
 - [docs/informe.md](docs/informe.md): Arquitectura, decisiones, resultados de medición y evidencia de seguridad.
 - [docs/guion-demo.md](docs/guion-demo.md): Guion cronometrado para ejecutar la demostración del proyecto.
+- [docs/guia-pruebas-docente.md](docs/guia-pruebas-docente.md): Instrucciones para clonar, levantar y comprobar las funciones de Viapp.
 - [docs/ataque.md](docs/ataque.md): Bitácora de ataques controlados y verificación de defensas efectivas.
 - [docs/temas-catedra.md](docs/temas-catedra.md): Elección y justificación de temas de cátedra (Temas 4, 18, 19 y 20, y descarte de Tema 1).
 - [docs/demo-microservicios.md](docs/demo-microservicios.md): Guía reproducible para demostrar separación en microservicios y caída controlada de `ms-flota`.
