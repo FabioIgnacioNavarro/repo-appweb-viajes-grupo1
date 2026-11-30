@@ -17,6 +17,7 @@ Esta carpeta reúne el diseño y la evidencia del trabajo práctico. Se completa
 - [Temas especiales de cátedra](temas-catedra.md): justificación de temas elegidos (18, 19, 20), uso documentado de microservicios (Tema 4) y tema descartado (1 - Redis).
 - [Demostración de Microservicios (Tema 4)](demo-microservicios.md): arquitectura por servicio, costos frente a un monolito modular y prueba reproducible ante caída controlada.
 - [Demostración de Observabilidad](demo-observabilidad.md): guía paso a paso para la demo de trazas distribuidas y errores en Jaeger (Tema 18).
+- [Guía para levantar y probar Viapp](guia-pruebas-docente.md): pasos para clonar, iniciar y comprobar la aplicación por rol, además de pruebas de seguridad, fallas y observabilidad.
 - [Informe técnico](informe.md): arquitectura, decisiones, mediciones registradas, seguridad y limitaciones conocidas.
 - [Guion de demostración](guion-demo.md): preparación, tiempos y secuencia para presentar los flujos del proyecto.
 - [ADRs](adr/): decisiones técnicas y alternativas descartadas.
