@@ -34,7 +34,7 @@ Invoke-RestMethod http://localhost:8080/ready/flota
 
 Cada solicitud debe responder con HTTP `200`. Abrir la aplicación en <http://localhost:8080/>. La interfaz local de trazas Jaeger está en <http://localhost:16686/>.
 
-> La base de datos conserva sus datos en un volumen de Docker. No usar `docker compose down -v` para reiniciar la demo: ese comando borra la base y obliga a inicializarla otra vez. Si Compose informa un problema de esquema antiguo, seguir la migración documentada en el README principal.
+> La base de datos conserva sus datos en un volumen de Docker. No usar `docker compose down -v` para reiniciar la demo: ese comando borra la base y obliga a inicializarla otra vez. Si ya existía el volumen y todavía está activa la regla inicial antigua, aplicar una vez la migración segura: `Get-Content -Raw .\src\ms-tarifas\migraciones\001-regla-inicial.sql | docker compose exec -T postgres psql -U viajes -d viajes`. La migración conserva la regla anterior como historial y no reemplaza reglas posteriores creadas desde Administración.
 
 ## 3. Elegir cómo iniciar sesión
 
@@ -75,10 +75,10 @@ Para ver al pasajero y al chofer al mismo tiempo, usar dos ventanas de navegador
 2. Ingresar un origen y un destino dentro de Resistencia o elegirlos desde el mapa. La pantalla debe mostrar el recorrido y calcular distancia, duración y precio estimado.
 3. Confirmar el viaje. Comprobar que el precio aceptado queda congelado y que el viaje aparece como solicitado.
 4. Seguir los cambios del viaje cuando el chofer acepte la oferta, llegue, lo inicie y lo finalice.
-5. Abrir el recibo. En el flujo de demostración, el primer intento de cobro puede fallar; usar **Reintentar pago** y comprobar que el reintento queda confirmado.
+5. Abrir el recibo del viaje y comprobar el estado final del cobro.
 6. Consultar el historial y, cuando corresponda, cancelar un viaje todavía cancelable.
 
-En **Modo desarrollador** se pueden cambiar factores de prueba como hora, lluvia y demanda para comprobar su efecto en una estimación nueva. Esto no modifica el precio de un viaje ya confirmado.
+En **Modo desarrollador** se pueden cambiar factores de prueba como hora, lluvia y demanda para comprobar su efecto en una estimación nueva. Esto no modifica el precio de un viaje ya confirmado. En una base nueva, la regla inicial usa madrugada `1.3`, factor de lluvia `2.0` cuando llueve y un multiplicador total máximo de `5.0`; Administración puede crear otras versiones de esa regla.
 
 ### Chofer
 
@@ -105,9 +105,9 @@ Comprobar estos resultados:
 2. La estimación del pasajero responde `201` e incluye el precio y sus factores.
 3. La confirmación crea el viaje con el precio de esa estimación.
 4. El chofer ve y acepta la oferta; luego registra llegada, inicio y finalización.
-5. El pasajero consulta el recibo y reintenta el cobro.
-6. Repetir el reintento con la misma `Clave-Idempotencia` devuelve el resultado existente, sin duplicar el cobro.
-7. Las sondas `/ready/viajes`, `/ready/tarifas` y `/ready/flota` responden `200`. El gateway responde `404` si se intenta acceder desde fuera a las rutas internas listadas en el archivo.
+5. El pasajero consulta el recibo y verifica el estado del cobro.
+6. Las sondas `/ready/viajes`, `/ready/tarifas` y `/ready/flota` responden `200`. El gateway responde `404` si se intenta acceder desde fuera a las rutas internas listadas en el archivo.
+
 
 ## 6. Pruebas de identidad, seguridad y permisos
 
@@ -150,7 +150,19 @@ Hacer esta prueba al final, con `JWT_MODO=falso`, y volver a iniciar Flota al te
 
 ## 8. Trazas, métricas, logs y carga (opcionales)
 
-- **Trazas locales:** abrir Jaeger en <http://localhost:16686/> y buscar la operación reciente `POST /viajes/estimacion`. Se puede seguir qué servicios participaron en esa solicitud.
+- **Trazas locales con Jaeger:** una traza es el registro de una solicitud y de las llamadas internas que esa solicitud provoca. Para verla, seguir estos pasos:
+  1. Comprobar el destino de las trazas en el archivo local `.env`. En una instalación nueva, el destino general ya es Jaeger. Si ese archivo ya apunta a Grafana Cloud, dejarlo como está y agregar esta variable para enviar **solo las trazas** a Jaeger; métricas y logs pueden seguir yendo a Grafana: `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://jaeger:4318/v1/traces`. Después, recrear los servicios para que lean la configuración nueva:
+
+     ```powershell
+     docker compose up -d --force-recreate ms-viajes ms-tarifas ms-flota
+     ```
+
+  2. Generar una solicitud nueva desde VS Code con la extensión **REST Client**. Abrir `requests/seguridad-rbac.http` y enviar primero **0.5 Emitir token dinámico para pasajero legítimo** y después **1.5 Ana solicita una estimación**. En el paso 1.5, esperar `201 Created`. Si el proyecto usa `JWT_MODO=falso`, también se puede abrir `requests/fallas.http` y enviar **1.3 Pasajero solicita cotización de viaje**; debe responder `201 Created`.
+  3. Abrir <http://localhost:16686/>. En la barra superior de Jaeger, entrar en **Search**. En el buscador, elegir **Service: `ms-tarifas`**. Cuando aparezca la lista de operaciones, elegir **Operation: `POST /viajes/estimacion`**. Dejar el período en **Last 1 hour** (o elegir **Last 15 minutes** si se acaba de enviar la solicitud) y hacer clic en **Find Traces**.
+  4. Abrir el resultado más reciente. En la vista de detalle, el primer renglón es la solicitud recibida por Tarifas; debajo aparecen las llamadas que hizo a otros servicios. En una estimación se espera ver `ms-tarifas` como raíz, una llamada a Flota para buscar choferes (`dependencia.ms-flota.buscar_candidatos` y `GET /choferes/cercanos`) y consultas a Viajes relacionadas con demanda u ocupación. Cada barra horizontal representa cuánto tardó una parte; su posición muestra cuándo ocurrió dentro de la solicitud. Al seleccionar una barra se pueden leer el servicio, la operación, la duración y el estado.
+  5. Para explicarlo en la presentación: seguir las barras desde la raíz hacia abajo y mostrar que Jaeger reúne las llamadas de varios servicios en una sola solicitud gracias al contexto de traza que se propaga entre ellos.
+
+  Si **Find Traces** no devuelve resultados, primero enviar otra estimación válida y volver a buscar. Revisar también que Jaeger esté iniciado y que el destino OTLP sea el local indicado arriba; cambiar únicamente el período de búsqueda no crea trazas.
 - **Grafana Cloud:** la guía [`docs/demo-observabilidad.md`](demo-observabilidad.md) explica la configuración externa. No es necesaria para iniciar ni probar la app; las credenciales del equipo no se incluyen en el repositorio.
 - **Carga breve:** con el stack local iniciado, ejecutar `npm.cmd run carga:k6:smoke`. Los escenarios completos y las mediciones están en [`docs/mediciones.md`](mediciones.md). Ejecutarlos solo contra el entorno local.
 - **Ataque cruzado:** el contexto y la bitácora están en [`docs/ataque.md`](ataque.md); esta actividad se coordina por separado y no es necesaria para recorrer el flujo normal.

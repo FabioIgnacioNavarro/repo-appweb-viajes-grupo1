@@ -114,11 +114,11 @@ export const VistaAdmin: React.FC = () => {
 
   // Estado editable del formulario (solo parámetros de política dinámica)
   const [minMult, setMinMult] = useState("0.75");
-  const [maxMult, setMaxMult] = useState("2");
-  const [lluviaCon, setLluviaCon] = useState("1.1");
+  const [maxMult, setMaxMult] = useState("5");
+  const [lluviaCon, setLluviaCon] = useState("2");
   const [lluviaSin, setLluviaSin] = useState("1");
   const [horario, setHorario] = useState<Record<FranjaHoraria, string>>({
-    MADRUGADA: "1",
+    MADRUGADA: "1.3",
     MANANA: "1",
     SIESTA: "0.95",
     TARDE: "1.05",

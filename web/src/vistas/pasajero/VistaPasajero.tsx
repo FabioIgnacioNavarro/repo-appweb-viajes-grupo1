@@ -68,6 +68,30 @@ interface ErrorVisible {
 
 const ESTADOS_ACTIVOS = new Set(["solicitado", "asignado", "chofer_en_camino", "en_curso"]);
 const ESTADOS_CANCELABLES_PASAJERO = new Set(["solicitado", "asignado", "chofer_en_camino"]);
+function claveUltimoViajeDescartado(idUsuario: string | undefined): string | null {
+  return idUsuario ? "viapp:pasajero:" + idUsuario + ":ultimo-viaje-descartado" : null;
+}
+
+function leerUltimoViajeDescartado(idUsuario: string | undefined): string | null {
+  const clave = claveUltimoViajeDescartado(idUsuario);
+  if (!clave || typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(clave);
+  } catch {
+    return null;
+  }
+}
+
+function guardarUltimoViajeDescartado(idUsuario: string | undefined, idViaje: string | null): void {
+  const clave = claveUltimoViajeDescartado(idUsuario);
+  if (!clave || typeof window === "undefined") return;
+  try {
+    if (idViaje) window.localStorage.setItem(clave, idViaje);
+    else window.localStorage.removeItem(clave);
+  } catch {
+    // La vista sigue funcionando aunque el navegador no permita guardar esta preferencia.
+  }
+}
 
 function importePesos(importe: string): string {
   const digitos = importe.replace(/\D/g, "");
@@ -199,7 +223,7 @@ export const VistaPasajero: React.FC = () => {
   const claveConfirmacion = useRef<string | null>(null);
   const bloqueoEnvio = useRef(false);
   const viajeActualRef = useRef<ViajeDto | null>(null);
-  const ocultarUltimoFinalizadoRef = useRef(false);
+
   const secuenciaGeoInversaRef = useRef<{ origen: number; destino: number }>({ origen: 0, destino: 0 });
   const secuenciaEstimacionRef = useRef(0);
   const debounceEstimacionRef = useRef<number | null>(null);
@@ -230,8 +254,9 @@ export const VistaPasajero: React.FC = () => {
         .sort((a, b) => Date.parse(b.creado_en) - Date.parse(a.creado_en));
       const activo = ordenados.find((elemento) => ESTADOS_ACTIVOS.has(elemento.estado.toLowerCase()));
       const masReciente = ordenados[0] ?? null;
+      const idViajeDescartado = leerUltimoViajeDescartado(sesion?.idUsuario);
       const ultimoFinalizado =
-        !ocultarUltimoFinalizadoRef.current && masReciente?.estado.toLowerCase() === "finalizado"
+        masReciente?.estado.toLowerCase() === "finalizado" && masReciente.id_viaje !== idViajeDescartado
           ? masReciente
           : null;
       const viajeMostrable = activo ?? ultimoFinalizado ?? null;
@@ -274,7 +299,7 @@ export const VistaPasajero: React.FC = () => {
           setPosicionChofer(undefined);
         }
         if (datos.estado.toLowerCase() === "finalizado") {
-          ocultarUltimoFinalizadoRef.current = false;
+          guardarUltimoViajeDescartado(sesion?.idUsuario, null);
           void sincronizarViajeActivo();
         }
       } else if (!bloqueoEnvio.current && ESTADOS_ACTIVOS.has(datos.estado.toLowerCase())) {
@@ -657,7 +682,7 @@ export const VistaPasajero: React.FC = () => {
       const confirmado = await clienteApi.post<ViajeDto>("/viajes", { id_estimacion: estimacion.id_estimacion }, { claveIdempotencia: clave });
       const rutaConfirmada = puntosDeRuta(estimacion).map((p) => [p.latitud, p.longitud] as [number, number]);
       setPolilineaViaje(rutaConfirmada.length >= 2 ? rutaConfirmada : undefined);
-      ocultarUltimoFinalizadoRef.current = false;
+      guardarUltimoViajeDescartado(sesion?.idUsuario, null);
       setCobro(null);
       setPosicionChofer(undefined);
       setEstimacion(null);
@@ -937,7 +962,7 @@ export const VistaPasajero: React.FC = () => {
                   type="button"
                   data-testid="boton-nuevo-viaje-pasajero"
                   onClick={() => {
-                    ocultarUltimoFinalizadoRef.current = true;
+                    guardarUltimoViajeDescartado(sesion?.idUsuario, viaje.id_viaje);
                     setViaje(null);
                     setCobro(null);
                     setPosicionChofer(undefined);

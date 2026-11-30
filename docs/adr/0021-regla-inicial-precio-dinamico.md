@@ -35,12 +35,12 @@ regla activa, son:
 
 | Factor | Condición inicial | Multiplicador |
 |---|---|---:|
-| Lluvia | Precipitación actual mayor a 0 mm | 1.10; si no llueve, 1.00 |
+| Lluvia | Precipitación actual mayor a 0 mm | 2.00; si no llueve, 1.00 |
 | Disponibilidad | 0; 1–2; 3–5; 6–11; 12+ choferes cercanos | 1.30; 1.20; 1.10; 1.00; 0.90 |
 | Demanda | Solicitudes activas / max(choferes disponibles, 1): <1; 1–<2; 2–<3; 3+ | 1.00; 1.10; 1.20; 1.30 |
-| Horario | Madrugada; mañana; siesta; tarde; noche | 1.00; 1.00; 0.95; 1.05; 1.10 |
+| Horario | Madrugada; mañana; siesta; tarde; noche | 1.30; 1.00; 0.95; 1.05; 1.10 |
 
-Los factores se multiplican en el orden acordado y el total se limita a `[0.75, 2.00]`. La tarifa
+Los factores se multiplican en el orden acordado y el total se limita a `[0.75, 5.00]`. La tarifa
 base se calcula como `1000 + distancia_metros * 600 / 1000 + duracion_segundos * 120 / 60`.
 Se usa aritmética entera escalada y se redondea una sola vez al peso más cercano al final. Los
 importes son `bigint` en el dominio, `BIGINT` en PostgreSQL y cadenas de dígitos en JSON.
