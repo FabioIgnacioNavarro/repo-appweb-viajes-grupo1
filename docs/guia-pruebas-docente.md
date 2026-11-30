@@ -118,6 +118,7 @@ Configurar `JWT_MODO=real` y abrir [`requests/seguridad-rbac.http`](../requests/
 | Iniciar sesión y consultar recursos propios | `200` | Una cuenta válida puede usar las operaciones de su rol. |
 | Consultar sin token, con token mal formado, alterado o vencido | `401` | La petición no está autenticada correctamente. |
 | Un pasajero intenta una operación de chofer | `403` | El rol no tiene permiso para esa operación. |
+| Un chofer intenta consultar las reglas de tarifa reservadas al administrador | `403` | El servidor verifica el rol en una ruta pública del gateway. |
 | Consultar un viaje que pertenece a otra persona | `403` | El servidor comprueba la titularidad del recurso. |
 | Consultar una ruta interna desde el gateway | `404` | Nginx no publica rutas destinadas a comunicación interna. |
 

@@ -11,8 +11,6 @@
 
 @auth = http://localhost:9099
 @gateway = http://localhost:8080
-@ms_viajes = http://localhost:3000
-@ms_flota = http://localhost:3002
 
 ### ----------------------------------------------------------------------------
 ### SECCIÓN 0: Inspección del Emulador de Identidad (JWKS y Tokens)
@@ -47,7 +45,7 @@ POST {{auth}}/auth/token
 Content-Type: application/json
 
 {
-  "id_usuario": "usr-chofer-demo-1",
+  "id_usuario": "11111111-1111-4111-8111-111111111111",
   "rol": "chofer",
   "expira_en_segundos": 3600
 }
@@ -160,9 +158,9 @@ Content-Type: application/json
   "disponibilidad": true
 }
 
-### 3.2 Violación RBAC: Un chofer intenta consultar demanda interna de pasajeros
+### 3.2 Violación RBAC: Un chofer intenta consultar reglas de tarifa reservadas al administrador
 # Esperado: HTTP 403 Forbidden -> error.codigo = "ROL_NO_AUTORIZADO"
-GET {{ms_viajes}}/interno/demanda-por-zona?zona_id=resistencia
+GET {{gateway}}/reglas/demanda
 Authorization: Bearer {{emitirTokenChofer.response.body.token}}
 
 ### 3.3 Violación de Propiedad de Recurso: Chofer intenta consultar viaje de otro chofer/pasajero
