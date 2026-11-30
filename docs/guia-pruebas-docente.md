@@ -93,9 +93,9 @@ En **Modo desarrollador** se pueden cambiar factores de prueba como hora, lluvia
 - Iniciar sesión como `martin` para consultar y editar reglas de demanda versionadas y gestionar choferes/vehículos.
 - Intentar una operación de otro rol permite comprobar que la interfaz y, sobre todo, el backend aplican permisos.
 
-## 5. Repetir el viaje con REST Client
+## 5. Ejecutar el flujo con REST Client o Playwright
 
-Esta opción permite ejecutar el flujo HTTP paso a paso y ver directamente cada respuesta. Con `JWT_MODO=falso`, abrir [`requests/flujo-e2e.http`](../requests/flujo-e2e.http) en VS Code y usar **Send Request** en orden. El propio archivo señala cuándo copiar los identificadores de las respuestas anteriores.
+Con REST Client se puede ejecutar el flujo HTTP paso a paso y ver directamente cada respuesta. Con `JWT_MODO=falso`, abrir [`requests/flujo-e2e.http`](../requests/flujo-e2e.http) en VS Code y usar **Send Request** en orden. El propio archivo señala cuándo copiar los identificadores de las respuestas anteriores.
 
 Antes de repetir el flujo sobre una base que ya se usó, terminar o cancelar el viaje activo del pasajero y cambiar `Clave-Idempotencia` por una clave nueva. El historial se conserva entre ejecuciones.
 
@@ -108,6 +108,18 @@ Comprobar estos resultados:
 5. El pasajero consulta el recibo y verifica el estado del cobro.
 6. Las sondas `/ready/viajes`, `/ready/tarifas` y `/ready/flota` responden `200`. El gateway responde `404` si se intenta acceder desde fuera a las rutas internas listadas en el archivo.
 
+
+### Demo E2E de navegador con Playwright
+
+E2E significa “de extremo a extremo”: Playwright abre un navegador y recorre la aplicación funcionando, como lo harían el pasajero y el chofer. Esta demo muestra una sola prueba completa en pantalla, no toda la suite automatizada.
+
+Antes de ejecutarla, levantá la aplicación con Docker Compose, dejá JWT_MODO=real (ver sección 3), y comprobá que ni Ana ni Carlos tengan un viaje activo. Se necesita Google Chrome instalado. Ejecutá el comando desde la raíz del repositorio:
+
+    npm.cmd run test:pw:demo
+
+La prueba abre Chrome maximizado con dos sesiones separadas. Inicia sesión como Carlos y Ana, pide un viaje desde Plaza 25 de Mayo hasta el Campus UNNE, espera que Carlos reciba y acepte la oferta, muestra el avance del chofer por el mapa, y finaliza el viaje con el cobro confirmado. Las pausas entre pasos permiten seguir la demostración en pantalla.
+
+Al terminar, la consola de Playwright indica si el escenario pasó o falló y cierra las dos ventanas. El flujo crea un viaje y un cobro reales en la base local; el viaje queda finalizado en el historial. Para ejecutar la suite Playwright completa se usa npm.cmd run test:pw.
 
 ## 6. Pruebas de identidad, seguridad y permisos
 
