@@ -111,7 +111,9 @@ Comprobar estos resultados:
 
 ## 6. Pruebas de identidad, seguridad y permisos
 
-Configurar `JWT_MODO=real` y abrir [`requests/seguridad-rbac.http`](../requests/seguridad-rbac.http). Enviar las solicitudes en orden. Resultados esperados:
+Configurar `JWT_MODO=real` y abrir [`requests/seguridad-rbac.http`](../requests/seguridad-rbac.http). Enviar las peticiones **0.5, 0.6 y 0.7** para emitir tokens actuales, y luego ejecutar las solicitudes de las secciones 1 a 4 en orden. Si se reinicia `auth-emulator`, volver a emitir esos tres tokens antes de continuar.
+
+La colección pone a Carlos fuera de línea y crea un viaje de prueba de Ana sin asignárselo. Ese viaje permite comprobar acceso por titularidad; queda en el historial con estado **Sin chofer disponible**.
 
 | Acción | Respuesta esperada | Qué demuestra |
 |---|---:|---|
@@ -120,6 +122,7 @@ Configurar `JWT_MODO=real` y abrir [`requests/seguridad-rbac.http`](../requests/
 | Un pasajero intenta una operación de chofer | `403` | El rol no tiene permiso para esa operación. |
 | Un chofer intenta consultar las reglas de tarifa reservadas al administrador | `403` | El servidor verifica el rol en una ruta pública del gateway. |
 | Consultar un viaje que pertenece a otra persona | `403` | El servidor comprueba la titularidad del recurso. |
+| Administrador consulta ese mismo viaje | `200` | El rol de administración puede auditar un viaje ajeno. |
 | Consultar una ruta interna desde el gateway | `404` | Nginx no publica rutas destinadas a comunicación interna. |
 
 En DevTools se puede mostrar que las solicitudes protegidas llevan el encabezado `Authorization: Bearer …`; mantener oculto el valor del token. La respuesta de `/health` también permite revisar los encabezados de seguridad, incluida la política CSP.
