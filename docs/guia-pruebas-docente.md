@@ -276,7 +276,7 @@ Con `JWT_MODO=real`, abrir [`requests/seguridad-rbac.http`](../requests/segurida
 
 ---
 
-## 5. Artefactos de proceso, ataque cruzado y defensa oral (Secciones 7, 8, 9 y 10)
+## 5. Artefactos de proceso y ataque cruzado
 
 ### 5.1 Mapa de documentación obligatoria (Secciones 2.5 y 7)
 
