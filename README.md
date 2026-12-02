@@ -65,15 +65,16 @@ El emulador local (`auth-emulator`) ofrece cuentas ficticias reproducibles para 
 ### 4. Ejecutar pruebas y flujo E2E
 ```powershell
 npm.cmd test
+# Con JWT_MODO=falso activo en Compose:
 $env:E2E_BASE_URL = "http://localhost:8080"
 npm.cmd run test:e2e
 ```
 
-La suite completa incluye pruebas unitarias y de integración. Las pruebas que requieren PostgreSQL o el gateway se ejecutan cuando sus dependencias están disponibles.
+La suite completa incluye pruebas unitarias y de integración. Las pruebas que requieren PostgreSQL real se ejecutan contra el servicio interno de Compose mediante la red Docker (ver [guía de evaluación y pruebas](docs/guia-pruebas-docente.md#paso-3-instalar-dependencias-y-correr-las-suites-automatizadas)).
 
-### 5. Ejecutar la demo reproducible por HTTP
+### 5. Ejecutar la demo reproducible por HTTP o Web
 
-En VS Code, abrí `requests/flujo-e2e.http` con la extensión REST Client y ejecutá sus solicitudes en orden. El archivo indica cuándo copiar los identificadores que devuelve cada paso. Para seguir las pruebas como evaluador, consultá la [guía para levantar y probar Viapp](docs/guia-pruebas-docente.md); para una presentación breve, seguí el [guion de demostración](docs/guion-demo.md).
+En VS Code, abrí `requests/flujo-e2e.http` con la extensión REST Client y ejecutá sus solicitudes en orden. El archivo indica cuándo copiar los identificadores que devuelve cada paso. Para probar todas las pantallas, roles y requisitos completos desde un clon limpio, seguí la [guía de evaluación y pruebas de Viapp](docs/guia-pruebas-docente.md).
 
 ### Interfaz web unificada y desarrollo
 
@@ -105,7 +106,7 @@ COMMIT;
 
 Si un viaje ya quedó finalizado pero no recibió cobro, después de actualizar el servicio y aplicar esta migración se puede usar **“Ver o completar recibo”** en el historial del chofer. La operación conserva el precio final y reutiliza el único cobro del viaje.
 
-La conexión desde el host usa el puerto `5434`; entre contenedores PostgreSQL escucha en `5432`.
+PostgreSQL escucha únicamente en el puerto interno `5432` dentro de la red de Docker Compose (no se publica al host para mantener el aislamiento de servicios internos; en [`docs/guia-pruebas-docente.md`](docs/guia-pruebas-docente.md) figura el comando exacto para correr tests de integración sobre esa red).
 
 ## Simulador local de carga de Flota (MED-001)
 

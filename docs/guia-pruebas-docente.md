@@ -1,29 +1,40 @@
-# Guía de Evaluación y Pruebas — Viapp (TP Final Programación IV)
+# Guía Completa de Emulación y Pruebas — Viapp (TP Final Programación IV)
 
-Esta guía alinea la verificación completa del proyecto con el **Enunciado del Trabajo Práctico Final Integrador de Programación IV (UTN FRRe, Ciclo 2026)**:
+Esta guía está diseñada para que cualquier evaluador pueda clonar el repositorio, emular todo el entorno localmente con un solo comando y probar **cada funcionalidad de la aplicación** (interfaz web por rol, API HTTP, WebSockets, seguridad, concurrencia, resiliencia, observabilidad y carga), alineada al **Trabajo Práctico Final Integrador de Programación IV (UTN FRRe, Ciclo 2026)**:
 
 - **Comisión 1:** Plataforma de viajes (`ms-viajes`, `ms-tarifas`, `ms-flota`, gateway Nginx y emulador OIDC/JWKS).
-- **Grupo 1:** Echeverría Maximiliano Joel, Borchichi Valentino y Navarro Fabio Ignacio (grupo de tres integrantes; sin reducción de alcance).
-- **Variante obligatoria asignada:** **A — Precio dinámico por demanda** (se suma al alcance común).
+- **Grupo 1:** Echeverría Maximiliano Joel, Borchichi Valentino y Navarro Fabio Ignacio.
+- **Variante obligatoria asignada:** **A — Precio dinámico por demanda**.
 
-> La materia evalúa el sistema funcionando bajo condiciones adversas (concurrencia, fallas, carga y seguridad), la evidencia documental reproducible y la comprensión individual en la defensa oral. El frontend web ([`web/`](../web/)) facilita la demostración, pero todas las reglas de negocio, validaciones, concurrencia y controles de acceso residen en el backend.
+> Todas las reglas de negocio, validaciones, cálculo tarifario, concurrencia y controles de acceso residen en los microservicios del backend. La interfaz web ([`web/`](../web/)) consume directamente el gateway Nginx en `http://localhost:8080`.
 
 ---
 
-## 1. Requisitos previos y secuencia de clon limpio (Sección 2.4 y Bloque 1)
+## 1. Arquitectura emulada y secuencia de clon limpio
+
+### Qué emula el stack local al levantar Docker Compose
+
+Al ejecutar `docker compose up --build -d --wait` se levantan **7 contenedores** en una red privada:
+
+| Contenedor | Puerto en host | Rol en la emulación |
+|---|---|---|
+| `nginx` | **`8080`** | Único punto de entrada público: sirve la SPA React/Tailwind compilada (`/`), enruta los endpoints hacia los 3 microservicios, proxea WebSockets (`/tiempo-real`, `/ws`), aplica CSP/rate limit y bloquea rutas internas (`/interno/*`, `/estimaciones/*`). |
+| `auth-emulator` | **`9099`** | Emulador local de identidad OIDC/JWKS: expone claves públicas RSA (`/.well-known/jwks.json`), login real usuario/contraseña (`POST /auth/login`), registro (`POST /auth/registro`) y emisión directa de tokens RS256 para pruebas. |
+| `jaeger` | **`16686`** | Interfaz web y colector OTLP para inspeccionar trazas distribuidas entre microservicios. |
+| `postgres` | *Solo interno (`5432`)* | Base relacional con esquemas separados (`flota`, `tarifa`, `viajes`). No se expone al host para mantener cerrados los servicios internos; los comandos de pruebas contra DB se ejecutan dentro de la misma red Docker. |
+| `ms-viajes` | *Interno (`3000`)* | Ciclo de vida de viajes, ofertas, vencimientos automáticos, asignación atómica, cobros, idempotencia y WebSocket. |
+| `ms-tarifas` | *Interno (`3001`)* | Reglas dinámicas versionadas, estimación con multiplicadores, geocodificación, rutas y clima. |
+| `ms-flota` | *Interno (`3002`)* | Choferes, habilitación, vehículos, disponibilidad, ubicación GPS en tiempo real y búsqueda cercana. |
 
 ### Requisitos en la máquina evaluadora
 
-- **Docker Desktop** iniciado (con soporte para `docker compose`).
-- **Node.js 22 LTS** (`engines.node: ">=22"` en [`package.json`](../package.json#L39-L41)) y `npm`, con [`package-lock.json`](../package-lock.json) versionado.
-- **Git** para clonar el repositorio.
-- **Opcional para demos:** Visual Studio Code con la extensión **REST Client** (para ejecutar `requests/*.http`) y **Google Chrome** (para la demo visual de Playwright).
+- **Docker Desktop** iniciado (con `docker compose`).
+- **Node.js 22 LTS** (`engines.node: ">=22"` en [`package.json`](../package.json#L38-L40)) y `npm`.
+- **Git** (y opcionalmente **VS Code + extensión REST Client** para `requests/*.http` y **Google Chrome** para la demo visual de Playwright).
 
-Todos los comandos siguientes se ejecutan en **PowerShell**, desde la raíz `repo-appweb-viajes-grupo1`.
+Todos los comandos siguientes se ejecutan en **PowerShell** desde la raíz `repo-appweb-viajes-grupo1`.
 
-### Secuencia exacta de clon limpio (Sección 2.4 del enunciado)
-
-#### Paso 1: Clonar el repositorio y preparar `.env`
+### Paso 1: Clonar, copiar `.env` y elegir modo de autenticación
 
 ```powershell
 git clone https://github.com/FabioIgnacioNavarro/repo-appweb-viajes-grupo1.git
@@ -31,11 +42,15 @@ cd repo-appweb-viajes-grupo1
 Copy-Item .env.example .env
 ```
 
-> **Importante sobre `JWT_MODO`:**
-> - [`docker-compose.yml`](../docker-compose.yml#L59) y [`.env.example`](../.env.example#L8) usan `JWT_MODO=falso` por defecto para desarrollo local y las colecciones `requests/flujo-e2e.http` / `requests/fallas.http`.
-> - Para probar **autenticación real con usuario/contraseña, tokens RS256 firmados por `auth-emulator`, `requests/seguridad-rbac.http` o la demo Playwright (`npm.cmd run test:pw:demo`)**, cambiá `JWT_MODO=real` en `.env` antes de levantar o recreando los tres microservicios (ver sección 2).
+> **Regla clave sobre `JWT_MODO` en `.env`:**
+> - **`JWT_MODO=falso`** (valor por defecto en `.env.example`): pensado para pruebas rápidas de desarrollo, `npm.cmd run test:e2e`, [`requests/flujo-e2e.http`](../requests/flujo-e2e.http) y [`requests/fallas.http`](../requests/fallas.http) (usan tokens `falso.*`).
+> - **`JWT_MODO=real`**: obligatorio para **probar la app web completa con login real/registro**, tokens RS256 de `auth-emulator`, [`requests/seguridad-rbac.http`](../requests/seguridad-rbac.http), `npm.cmd run test:pw:demo` y ataque cruzado.
+> - Si cambiás `JWT_MODO` en `.env`, recreá los microservicios con:
+>   ```powershell
+>   docker compose up -d --force-recreate --wait ms-viajes ms-tarifas ms-flota
+>   ```
 
-#### Paso 2: Validar y levantar servicios con Docker Compose
+### Paso 2: Validar, compilar y levantar los 7 servicios
 
 ```powershell
 docker compose config --quiet
@@ -43,51 +58,9 @@ docker compose up --build -d --wait
 docker compose ps
 ```
 
-Esto levanta **7 contenedores** en un solo comando: `postgres` (`:5434` en host / `:5432` interno), `jaeger` (`:16686`), `auth-emulator` (`:9099`), `ms-viajes` (`:3000` interno), `ms-tarifas` (`:3001` interno), `ms-flota` (`:3002` interno) y `nginx` (`:8080`).
+Al crearse el volumen `postgres_data` por primera vez, PostgreSQL aplica automáticamente `src/ms-flota/schema.sql`, `src/ms-tarifas/schema.sql` y `src/ms-viajes/schema.sql` junto con los datos iniciales (`carlos` habilitado con vehículo `AA123BB`, zona `resistencia` y regla tarifaria v1).
 
-#### Paso 3: Preparación de esquema y datos de prueba
-
-Al crearse un volumen `postgres_data` vacío en Docker Compose, PostgreSQL ejecuta automáticamente los scripts idempotentes montados en `/docker-entrypoint-initdb.d`:
-- `src/ms-flota/schema.sql` (esquema `flota`, chofer semilla `carlos` y vehículo `AA123BB`)
-- `src/ms-tarifas/schema.sql` (esquema `tarifa`, zona `resistencia` y regla tarifaria v1)
-- `src/ms-viajes/schema.sql` (esquema `viajes`, tablas de viajes, ofertas, cobros e idempotencia)
-
-Para preparar o verificar esquemas y datos directamente contra una base PostgreSQL accesible por `DATABASE_URL` (por ejemplo, `postgresql://viajes:viajes_dev_only@localhost:5434/viajes`):
-
-```powershell
-npm.cmd ci
-$env:DATABASE_URL = "postgresql://viajes:viajes_dev_only@localhost:5434/viajes"
-npm.cmd run setup
-npm.cmd run seed
-```
-
-> **Nota si reutilizás un volumen Docker antiguo:** `docker compose down -v` borra los datos; si querés conservar el volumen y actualizar restricciones antiguas de cobro o la regla tarifaria inicial, ejecutá:
-> ```powershell
-> Get-Content -Raw .\src\ms-tarifas\migraciones\001-regla-inicial.sql | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U viajes -d viajes
-> ```
-> Y la migración idempotente de `viajes.cobro` documentada en el [`README.md`](../README.md#L90-L104).
-
-#### Paso 4: Ejecutar pruebas y controles estáticos con comando único
-
-```powershell
-# Suite única (compila backend, front Vite y tests; ejecuta dominio, integración, seguridad y concurrencia)
-npm.cmd test
-
-# Verificación estática (ESLint + fronteras hexagonales + TypeScript en server, tests y web)
-npm.cmd run lint
-```
-
-Para incluir también los tests de integración contra la base PostgreSQL real levantada por Docker y las pruebas E2E contra el Gateway:
-
-```powershell
-$env:DATABASE_URL = "postgresql://viajes:viajes_dev_only@localhost:5434/viajes"
-$env:E2E_BASE_URL = "http://localhost:8080"
-npm.cmd test
-npm.cmd run test:e2e
-npm.cmd run test:pw
-```
-
-#### Paso 5: Comprobar salud, disponibilidad y ejecutar la demo
+Comprobar salud y disponibilidad pública:
 
 ```powershell
 Invoke-RestMethod http://localhost:8080/health
@@ -96,213 +69,266 @@ Invoke-RestMethod http://localhost:8080/ready/tarifas
 Invoke-RestMethod http://localhost:8080/ready/flota
 ```
 
-Las cuatro sondas deben responder HTTP `200`. Luego:
-- Interfaz web unificada: <http://localhost:8080/>
-- Trazas distribuidas en Jaeger: <http://localhost:16686/>
-- Colecciones reproducibles: [`requests/flujo-e2e.http`](../requests/flujo-e2e.http), [`requests/seguridad-rbac.http`](../requests/seguridad-rbac.http) y [`requests/fallas.http`](../requests/fallas.http).
+Las cuatro consultas deben devolver HTTP `200`.
+
+### Paso 3: Instalar dependencias y correr las suites automatizadas
+
+```powershell
+npm.cmd ci
+npm.cmd run lint
+npm.cmd test
+npm.cmd run test:carga
+npm.cmd run test:pw
+```
+
+- `npm.cmd run lint`: ESLint, verificación de fronteras hexagonales (`scripts/verificar-arquitectura.mjs`) y chequeo de tipos TypeScript (`server`, `tests`, `web`).
+- `npm.cmd test`: compila todo y ejecuta la suite unitaria, dominio, seguridad, concurrencia e integración en memoria.
+- `npm.cmd run test:carga`: valida las utilidades del simulador de carga.
+- `npm.cmd run test:pw`: ejecuta los escenarios Playwright de UI, roles, viewports responsive, WebSocket, accesibilidad y CSP (levanta Vite y servidor demo en memoria automáticamente).
+
+#### Suites contra el PostgreSQL real y el Gateway de Docker Compose
+
+Como `postgres` solo escucha en la red interna de Docker (`postgres:5432`), ejecutá los tests reales de PostgreSQL usando un contenedor Node transitorio sobre la misma red:
+
+```powershell
+# 1. Integración real contra PostgreSQL de Compose (concurrencia 50x, idempotencia, invariantes SQL, flota y tarifas)
+docker run --rm --network repo-appweb-viajes-grupo1_default -v "${PWD}:/work" -w /work `
+  -e DATABASE_URL=postgresql://viajes:viajes_dev_only@postgres:5432/viajes `
+  node:22-bookworm-slim node --test --test-concurrency=1 `
+  dist-tests/tests/ms-flota/postgres.test.js `
+  dist-tests/tests/ms-tarifas/postgres.test.js `
+  dist-tests/tests/ms-viajes/postgres.test.js `
+  dist-tests/tests/ms-viajes/schema.test.js
+
+# 2. E2E HTTP/WS contra el Gateway Nginx (requiere JWT_MODO=falso activo en Compose)
+$env:E2E_BASE_URL = "http://localhost:8080"
+npm.cmd run test:e2e
+Remove-Item Env:E2E_BASE_URL
+```
+
+> **Nota si reutilizás un volumen Docker antiguo:** `docker compose down -v` reinicia la base limpia; si preferís conservar datos existentes y asegurar migraciones recientes, ejecutá:
+> ```powershell
+> Get-Content -Raw .\src\ms-tarifas\migraciones\001-regla-inicial.sql | docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U viajes -d viajes
+> ```
+> y la migración de `viajes.cobro` indicada en el [`README.md`](../README.md#L90-L104).
 
 ---
 
-## 2. Roles, credenciales de prueba y modos de JWT
+## 2. Cuentas de prueba y modos de acceso
 
-El emulador local (`auth-emulator` en [`src/emulador-auth/servidor.ts`](../src/emulador-auth/servidor.ts)) provee las cuentas semilla para pruebas locales (deshabilitadas en `NODE_ENV=production`). Contraseña predeterminada: `ViajesDemo2026!` (configurable vía `AUTH_DEMO_PASSWORD`).
+El emulador local (`auth-emulator` en [`src/emulador-auth/servidor.ts`](../src/emulador-auth/servidor.ts)) incluye cuatro cuentas semilla reproducibles (deshabilitadas automáticamente si `NODE_ENV=production`). Contraseña predeterminada: `ViajesDemo2026!`.
 
-| Usuario | Email | Rol | UUID (`sub` / `id_usuario`) | Permisos principales en el sistema |
+| Usuario | Email | Rol | UUID (`sub` / `id_usuario`) | Qué permite probar |
 |---|---|---|---|---|
-| `ana` | `ana@viajes.local` | `PASAJERO` | `22222222-2222-4222-8222-222222222222` | Cotizar viajes, confirmar con `Clave-Idempotencia`, seguir viaje en vivo, cancelar según estado, consultar recibo y reintentar cobro fallido propio. |
-| `carlos` | `carlos@viajes.local` | `CHOFER` | `11111111-1111-4111-8111-111111111111` | Habilitado con vehículo `AA123BB`; reporta ubicación GPS, alterna disponibilidad, recibe/acepta/rechaza ofertas, avanza estados del viaje y consulta su cobro. |
-| `lucia` | `lucia@viajes.local` | `SOPORTE` | `44444444-4444-4444-8444-444444444444` | Listado global paginado/filtrado de viajes, consulta de auditoría inmutable de tarifas, cancelación operativa con motivo y reintento de cobro. |
-| `martin` | `martin@viajes.local` | `ADMINISTRADOR` | `99999999-9999-4999-8999-999999999999` | Todo lo operativo más alta/habilitación de choferes, registro/asignación de vehículos (`ms-flota`) y creación de reglas versionadas de demanda (`ms-tarifas`). |
-
-### Cómo alternar entre `JWT_MODO=falso` y `JWT_MODO=real`
-
-1. **Modo real RS256 + JWKS (`JWT_MODO=real`):** requerido para login con usuario y contraseña (`POST /auth/login`), validación criptográfica contra `/.well-known/jwks.json`, `requests/seguridad-rbac.http`, `npm.cmd run test:pw:demo` y fase de ataque cruzado.
-   ```powershell
-   # En .env: JWT_MODO=real
-   docker compose up -d --force-recreate --wait ms-viajes ms-tarifas ms-flota
-   ```
-2. **Modo desarrollo (`JWT_MODO=falso`):** bloqueado en `NODE_ENV=production`; pensado para desarrollo rápido, `requests/flujo-e2e.http`, `requests/fallas.http` y las opciones de desarrollo de `VistaLogin`.
-   ```powershell
-   # En .env: JWT_MODO=falso
-   docker compose up -d --force-recreate --wait ms-viajes ms-tarifas ms-flota
-   ```
+| `ana` | `ana@viajes.local` | `PASAJERO` | `22222222-2222-4222-8222-222222222222` | Autocompletar direcciones, cotizar, confirmar viaje, cancelar según estado, seguir recorrido WS y ver recibo. |
+| `carlos` | `carlos@viajes.local` | `CHOFER` | `11111111-1111-4111-8111-111111111111` | Habilitado con vehículo `AA123BB`; reportar ubicación, conectarse, aceptar/rechazar ofertas, avanzar etapas y cobrar. |
+| `lucia` | `lucia@viajes.local` | `SOPORTE` | `44444444-4444-4444-8444-444444444444` | Supervisar viajes globales con filtros/paginación y abrir auditoría inmutable de tarifa. |
+| `martin` | `martin@viajes.local` | `ADMINISTRADOR` | `99999999-9999-4999-8999-999999999999` | Navegar todas las vistas, publicar reglas versionadas de demanda, registrar/habilitar choferes y registrar/asignar vehículos. |
 
 ---
 
-## 3. Demostración obligatoria de la Comisión 1 (Sección 6.8 del enunciado)
+## 3. Catálogo completo de pruebas funcionales en la App Web ("Todo lo que hace Viapp")
 
-La Sección 6.8 del enunciado define **siete demostraciones obligatorias** para todos los grupos de Plataforma de viajes y su variante. A continuación se detalla cómo mostrar cada una.
-
-### 3.1 Ciclo completo de un viaje con seguimiento en tiempo real del pasajero
-
-**Opción A — Demo visual automatizada en Chrome (Playwright, requiere `JWT_MODO=real`):**
-Asegurate de que ni `ana` ni `carlos` tengan un viaje activo en la base y ejecutá:
+Antes de comenzar las pruebas visuales en navegador, configurá `JWT_MODO=real` en `.env` y recreá los microservicios:
 
 ```powershell
-npm.cmd run test:pw:demo
+# En .env cambiar JWT_MODO=falso por JWT_MODO=real
+docker compose up -d --force-recreate --wait ms-viajes ms-tarifas ms-flota
 ```
 
-El test ([`tests/playwright/flujo-completo-real.spec.ts`](../tests/playwright/flujo-completo-real.spec.ts)) abre dos ventanas maximizadas con sesiones RS256 reales (`carlos` y `ana`), conecta al chofer por GPS, cotiza de Plaza 25 de Mayo al Campus UNNE, congela el precio al confirmar, entrega la oferta al chofer por WebSocket, muestra el desplazamiento en tiempo real del pin del chofer sobre el mapa de la pasajera y finaliza con cobro confirmado.
+Abrí <http://localhost:8080/> en tu navegador.
 
-**Opción B — Manual en dos ventanas del navegador (<http://localhost:8080/>):**
-1. En una ventana, iniciar sesión como `carlos`, habilitar ubicación y pulsar **Iniciar y conectarse**.
-2. En otra ventana (o incógnito), iniciar sesión como `ana`, ingresar origen/destino en Resistencia, verificar el multiplicador y precio estimado, y pulsar **Confirmar viaje**.
-3. Aceptar la oferta en la ventana de `carlos`, avanzar por **Chofer en camino** → **Iniciar viaje** → **Finalizar y cobrar**.
-4. Observar en la ventana de `ana` el cambio de estados en tiempo real vía WebSocket (`/tiempo-real`) y consultar el recibo final (primer intento simulado fallido + reintento idempotente).
+### 3.1 Login, registro público, controles globales y guardas RBAC (`#/login`)
 
-**Opción C — Por HTTP paso a paso (con `JWT_MODO=falso`):**
-Ejecutar en orden las solicitudes de [`requests/flujo-e2e.http`](../requests/flujo-e2e.http) en VS Code con **REST Client**, copiando `id_estimacion`, `id_oferta` e `id_viaje` donde indica el archivo.
+1. **Login real RS256:** iniciá sesión con `ana` / `ViajesDemo2026!` → redirige a `#/pasajero` y el badge superior muestra `PASAJERO` y el estado WebSocket `En vivo`.
+2. **Registro de nuevo usuario (`POST /auth/registro`):**
+   - Cerrá sesión (botón **Salir**).
+   - Desplegá **¿No tenés cuenta? Registrar pasajero o chofer**, completá usuario (ej. `laura`), nombre, contraseña (mínimo 6 caracteres) y elegí rol **Pasajero** o **Chofer**.
+   - Pulsá **Crear cuenta**: si es `Chofer`, el sistema crea la cuenta y muestra el aviso de que requiere habilitación de un administrador.
+   - Si intentás pulsar **Iniciar y conectarse** con ese chofer nuevo sin habilitarlo ni asignarle vehículo, `ms-flota` lo rechaza (`CHOFER_NO_HABILITADO` / `CHOFER_SIN_VEHICULO_ACTIVO`).
+3. **Tema claro/oscuro y Modo dev:**
+   - En la barra superior, alterná el ícono de luna/sol (**Cambiar a modo oscuro / claro**) y comprobá que persiste.
+   - El botón **Modo dev** habilita herramientas de prueba solo cuando `MODO_DESARROLLADOR=true` (en login muestra los accesos rápidos con tarjetas por rol y el campo **Ingresar con Token JWT propio (OIDC)**; en Pasajero habilita el simulador de tarifa). En `NODE_ENV=production` todo esto queda bloqueado.
+4. **Guardas RBAC en el frontend:** iniciando sesión como `ana` (`PASAJERO`) y navegando manualmente a `http://localhost:8080/#/admin` o `#/operador`, la app bloquea el acceso y muestra la pantalla de acceso no autorizado (`#/no_autorizado`).
 
-### 3.2 Test de cincuenta aceptaciones simultáneas sobre el mismo viaje (Sección 6.3 y Bloque 6)
+### 3.2 Funcionalidades del Pasajero (`ana`, `#/pasajero`)
 
-- **Regla demostrada:** Un viaje se asigna a un solo chofer y un chofer tiene un solo viaje activo ([ADR 0033](adr/0033-asignacion-concurrente-postgresql.md)). En PostgreSQL (`AsignadorAtomicoPostgres` en [`src/ms-viajes/postgres.ts`](../src/ms-viajes/postgres.ts)) la transacción bloquea en orden fijo primero la fila del viaje (`SELECT ... FOR UPDATE`), luego la oferta y verifica/actualiza atomicidad con un índice único parcial de viaje activo por chofer (evitando deadlocks entre transacciones concurrentes).
-- **Cómo demostrarlo:**
-  - En dominio sin base de datos: test `"cincuenta aceptaciones dejan un unico ganador"` en [`tests/ms-viajes/dominio.test.ts`](../tests/ms-viajes/dominio.test.ts#L87).
-  - Contra PostgreSQL real (Docker): test `"50 aceptaciones concurrentes dejan exactamente un ganador y 49 perdedores..."` y `"un chofer no puede tener dos viajes activos (garantizado por índice único parcial)"` en [`tests/ms-viajes/postgres.test.ts`](../tests/ms-viajes/postgres.test.ts#L216-L355).
+1. **Autocompletado y mapa interactivo:**
+   - En **Tu recorrido**, escribí en **Origen** y **Destino** (ej. `"Plaza 25 de Mayo, Resistencia"` y `"Campus UNNE, Resistencia"`) y seleccioná una sugerencia del desplegable (`/tarifas/autocompletar`), o hacé clic / arrastrá los pines en el mapa (`Leaflet`, `/tarifas/geocodificacion-inversa`).
+   - Probá el botón **Centrar mapa** sobre el visor del mapa.
+2. **Estimación de tarifa dinámica (`POST /viajes/estimacion`):**
+   - Al completar origen y destino, el mapa dibuja la polilínea de ruta y muestra **Distancia**, **Duración aprox.**, **Precio estimado** (ARS sin centavos) y la cuenta regresiva **`Este precio vence en 3:00`**.
+   - Activando **Modo dev** en el header aparecen la etiqueta de zona/versión de regla, el multiplicador (`×...`), **Factores del precio** y el panel desplegable **Modo Desarrollador** (**Mostrar controles**) donde podés cambiar hora del día, activar lluvia (`llueve`), cantidad de choferes disponibles y solicitudes activas para ver cómo recalcula el servidor.
+3. **Confirmación con precio congelado (`POST /viajes`):**
+   - Pulsá **Confirmar viaje**. El viaje pasa a estado confirmado y muestra: *"El precio y sus factores se mantienen congelados desde la confirmación."*
+   - Si volvés a cambiar el simulador de lluvia o el admin publica una nueva regla después de confirmar, este viaje **no modifica su precio**.
+4. **Cancelación antes de iniciar (`POST /viajes/:idViaje/cancelacion`):**
+   - Mientras el viaje esté en estado `solicitado`, `asignado` o `chofer_en_camino`, el botón **Cancelar viaje** está habilitado y permite cancelarlo.
+   - Una vez que el chofer inicia el viaje (`en_curso`), el botón pasa a estar deshabilitado (un pasajero no puede cancelar un viaje ya en curso).
+5. **Seguimiento en tiempo real, recibo y nuevo viaje:**
+   - Con un chofer conectado moviéndose o avanzando etapas, observá el pin `C` del chofer actualizarse en el mapa y las transiciones de estado sin recargar la página (WebSocket `/tiempo-real`).
+   - Al finalizar el chofer, aparece **Viaje finalizado** junto con el bloque **Recibo del viaje** (`Pago confirmado`) y el botón **Pedir nuevo viaje**, que limpia la vista para cotizar otro recorrido.
+
+### 3.3 Funcionalidades del Chofer (`carlos`, `#/chofer`)
+
+1. **Ubicación GPS automática o por dirección:**
+   - Al ingresar como `carlos`, la vista intenta detectar GPS por navegador (`navigator.geolocation`) y resuelve la dirección por geocodificación inversa (`/tarifas/geocodificacion-inversa`), o permite escribir una dirección manual en **Dirección actual** con autocompletado y enviarla.
+2. **Disponibilidad en vivo (`PATCH /choferes/yo/disponibilidad`):**
+   - Pulsá **Iniciar y conectarse** (cambia a **Conectado (Desconectarse)**). Mientras está conectado o en viaje, envía su posición periódicamente a `POST /choferes/yo/ubicacion`.
+3. **Recepción de ofertas y decisión atómica (`Aceptar` / `Rechazar`):**
+   - Cuando `ana` confirma un viaje cercano, aparece una ventana emergente con los datos de origen/destino, importe estimado y cuenta regresiva de vigencia:
+     - **Aceptar:** asigna el viaje atómicamente al chofer (`asignado`).
+     - **Rechazar:** registra rechazo (`POST /choferes/yo/ofertas/:idOferta/rechazo`) y el viaje continúa al siguiente chofer disponible (o pasa a `sin_choferes_disponibles` si no hay más candidatos).
+4. **Avance secuencial del viaje y cobro:**
+   - Seguí los botones habilitados en orden estricto: **`1. Chofer en Camino`** → **`2. Iniciar Viaje`** → **`3. Finalizar y confirmar pago`**.
+   - Al finalizar, muestra el bloque **Recibo de Cobro Generado** con el estado e importe exacto congelado.
+   - En el **Historial de viajes** del chofer podés consultar recorridos cerrados y usar **"Ver o completar recibo"** para verificar o recuperar el recibo si hubiera quedado pendiente.
+
+### 3.4 Panel de Soporte / Operador (`lucia`, `#/operador`)
+
+1. **KPIs y listado global (`GET /viajes`):** al entrar como `lucia`, visualizás los contadores (**Total filtrado**, **En página actual**, **Activos visibles**) y la tabla global de viajes de toda la plataforma.
+2. **Filtros y paginación:** filtrá por **Estado del viaje**, rango de fechas (**Desde (UTC)** / **Hasta (inclusive)**), cantidad por página (`10`, `20`, `50`) y recorré páginas con **Anterior** / **Siguiente**.
+3. **Auditoría inmutable de tarifa (`GET /viajes/:idViaje/auditoria-tarifa`):** en cualquier fila, pulsá **Auditar tarifa** para abrir el modal con el precio confirmado congelado, versión de regla (`Regla vX · Inmutable`), multiplicador exacto, ID de estimación y los valores exactos de **Zona**, **Franja horaria**, **Solicitudes / Choferes**, **Clima** y los 4 factores aplicados.
+
+### 3.5 Panel de Administrador (`martin`, `#/admin`)
+
+1. **Navegación global y salud de microservicios:** en el header aparecen los accesos directos (`Pasajero`, `Chofer`, `Operador`, `Admin`) y en el panel superior la salud en tiempo real de `ms-viajes`, `ms-tarifas` y `ms-flota` (`/ready/*`).
+2. **Reglas versionadas de precio dinámico (`GET` / `PUT /reglas/demanda`):**
+   - Modificá **Multiplicador mínimo/máximo**, **Factor con/sin lluvia**, los 5 **Multiplicadores por franja horaria**, los tramos de **Curva de demanda por zona** (con `+ Agregar tramo` / `Quitar`) y la **Curva por disponibilidad**.
+   - Pulsá **Publicar nueva versión**: crea una nueva versión inmutable en PostgreSQL con el autor del JWT y actualiza la tabla **Historial de versiones de la regla** sin alterar estimaciones o viajes ya creados.
+3. **Gestión completa de Flota (`ms-flota`):**
+   - **Registrar chofer (`POST /choferes`):** ingresá el UUID de usuario de un chofer nuevo y pulsá **Registrar chofer**.
+   - **Registrar vehículo (`POST /vehiculos`):** cargá patente, tipo, marca, modelo, año, color y capacidad, y pulsá **Registrar vehículo**.
+   - **Asignar vehículo (`PUT /choferes/:id/vehiculo`) y Habilitar/Inhabilitar (`PATCH /choferes/:id/habilitacion`):** en la lista **Choferes registrados**, seleccioná el vehículo en el desplegable, pulsá **Asignar vehículo** y luego **Habilitar chofer**. A partir de ese instante ese chofer ya puede conectarse y recibir ofertas en `#/chofer`.
+
+---
+
+## 4. Las 7 demostraciones obligatorias de la Comisión 1 (Sección 6.8 del enunciado)
+
+Además del recorrido manual anterior, cada escenario exigido para Plataforma de Viajes se comprueba de forma reproducible así:
+
+### 4.1 Ciclo completo de un viaje con seguimiento en tiempo real y cobro
+
+- **Opción A — Demo visual automatizada en Chrome (Playwright, requiere `JWT_MODO=real` y sin viaje activo previo en `ana` ni `carlos`):**
   ```powershell
-  $env:DATABASE_URL = "postgresql://viajes:viajes_dev_only@localhost:5434/viajes"
-  npm.cmd run build && npm.cmd run build:tests
-  node --test dist-tests/tests/ms-viajes/postgres.test.js
+  npm.cmd run test:pw:demo
   ```
+  Abre dos ventanas maximizadas con sesiones RS256 reales (`carlos` y `ana`), conecta a `carlos` por GPS, cotiza de Plaza 25 de Mayo al Campus UNNE, confirma congelando el precio, entrega la oferta por WebSocket, mueve en vivo el pin `C` sobre la polilínea calculada y cierra con cobro confirmado.
+- **Opción B — Flujo HTTP paso a paso (con `JWT_MODO=falso`, incluye primer cobro fallido + reintento idempotente):**
+  Ejecutar en orden las solicitudes de [`requests/flujo-e2e.http`](../requests/flujo-e2e.http) en VS Code con **REST Client**, copiando `id_estimacion`, `id_oferta` e `id_viaje` donde indica el archivo.
 
-### 3.3 Caso de cancelación simultánea a la aceptación (Sección 6.3)
+### 4.2 Test de 50 aceptaciones simultáneas sobre el mismo viaje (Sección 6.3 y Bloque 6)
 
-- **Regla demostrada:** Si el pasajero cancela en el mismo instante en que un chofer acepta, solo son válidos dos resultados deterministas: o gana la cancelación (viaje `CANCELADO_PASAJERO`, ofertas liberadas, chofer disponible) o gana la aceptación (viaje `ASIGNADO` al chofer, y la cancelación posterior sigue las reglas de viaje asignado). Nunca queda un chofer ocupado sin viaje ni un viaje asignado sin pasajero.
-- **Cómo demostrarlo:**
-  - En memoria: `"la cancelacion y la aceptacion simultaneas dejan un resultado valido"` en [`tests/ms-viajes/dominio.test.ts`](../tests/ms-viajes/dominio.test.ts#L158).
-  - En PostgreSQL real: `"cancelación y aceptación simultáneas terminan en un estado determinista y consistente"` en [`tests/ms-viajes/postgres.test.ts`](../tests/ms-viajes/postgres.test.ts#L357).
+- **Regla:** `AsignadorAtomicoPostgres` ([`src/ms-viajes/postgres.ts`](../src/ms-viajes/postgres.ts)) bloquea en orden fijo primero el viaje (`SELECT ... FOR UPDATE`), luego la oferta y aplica un índice único parcial en PostgreSQL garantizando 1 solo ganador y que un chofer no pueda tener dos viajes activos ([ADR 0033](adr/0033-asignacion-concurrente-postgresql.md)).
+- **Comprobación automatizada:**
+  - En memoria: `npm.cmd test` → `"cincuenta aceptaciones dejan un unico ganador"` ([`tests/ms-viajes/dominio.test.ts`](../tests/ms-viajes/dominio.test.ts#L87)).
+  - En PostgreSQL real (usando el comando Docker de red interna de la Sección 1): `"50 aceptaciones concurrentes dejan exactamente un ganador y 49 perdedores..."` ([`tests/ms-viajes/postgres.test.ts`](../tests/ms-viajes/postgres.test.ts#L216)).
 
-### 3.4 Oferta que vence y pasa al siguiente chofer con la aplicación del chofer cerrada (Sección 6.5)
+### 4.3 Caso de cancelación simultánea a la aceptación (Sección 6.3)
 
-- **Regla demostrada:** Cada oferta tiene una vigencia (`VIGENCIA_OFERTA_MS`, predeterminado `30000 ms`) controlada por el servidor. Un barrido periódico en [`src/ms-viajes/servidor.ts`](../src/ms-viajes/servidor.ts#L164-L173) (`ProcesarVencimientoOfertas`) marca la oferta vencida y emite la oferta al siguiente candidato aunque el chofer haya cerrado la app; si se agota la lista, el viaje pasa a `SIN_CHOFERES_DISPONIBLES`.
-- **Cómo demostrarlo:**
-  - Test automatizado: `"vencimiento automático en servidor vence la oferta aunque el chofer no consulte ni responda"` y `"si no hay candidatos, el viaje pasa a terminal..."` en [`tests/ms-viajes/integracion.test.ts`](../tests/ms-viajes/integracion.test.ts#L46-L75).
-  - En vivo: conectar al chofer, confirmar un viaje como `ana`, cerrar inmediatamente la ventana de `carlos` y esperar a que venza `VIGENCIA_OFERTA_MS`: el viaje pasará al siguiente chofer conectado o a `SIN_CHOFERES_DISPONIBLES` sin intervención del cliente.
+- **Regla:** Si pasajero cancela y chofer acepta en el mismo instante, solo puede prevalecer un resultado consistente (`CANCELADO_PASAJERO` con chofer libre, o `ASIGNADO` al chofer), sin estados partidos.
+- **Comprobación:**
+  - En memoria: `"la cancelacion y la aceptacion simultaneas dejan un resultado valido"` ([`tests/ms-viajes/dominio.test.ts`](../tests/ms-viajes/dominio.test.ts#L158)).
+  - En PostgreSQL real: `"cancelación y aceptación simultáneas terminan en un estado determinista y consistente"` ([`tests/ms-viajes/postgres.test.ts`](../tests/ms-viajes/postgres.test.ts#L357)).
 
-### 3.5 Intento de ver la ubicación de un viaje ajeno, rechazado (Sección 6.4 y Bloque 5)
+### 4.4 Oferta que vence y pasa al siguiente chofer con la app cerrada (Sección 6.5)
 
-- **Regla demostrada:** Solo el pasajero titular del viaje actual o el chofer asignado pueden acceder a la ubicación/seguimiento del viaje; cualquier otro pasajero o chofer recibe `403`.
-- **Cómo demostrarlo:**
-  - Tests automatizados:
-    - [`tests/ms-flota/http.test.ts`](../tests/ms-flota/http.test.ts#L53) (`"ms-flota aplica autorizacion por recurso al consultar chofer y ubicacion"`)
-    - [`tests/ms-viajes/http.test.ts`](../tests/ms-viajes/http.test.ts#L261) (`"la ubicación interna solo se publica de forma aproximada al pasajero del chofer..."`)
-    - [`tests/ms-viajes/seguridad-rbac.test.ts`](../tests/ms-viajes/seguridad-rbac.test.ts#L304) (`Escenario 3 - RBAC y Usurpación de Recurso`)
-    - [`tests/e2e/e2e.test.ts`](../tests/e2e/e2e.test.ts#L76) (`"E2E rechaza token ausente y viaje ajeno"`)
-  - Manual con HTTP (`JWT_MODO=real`): ejecutar [`requests/seguridad-rbac.http`](../requests/seguridad-rbac.http) (Sección 3: otro pasajero consulta un viaje de Ana → `403`).
+- **Regla:** `ProcesarVencimientoOfertas` en [`src/ms-viajes/servidor.ts`](../src/ms-viajes/servidor.ts#L164-L173) barre ofertas expiradas cada intervalo aunque ningún chofer consulte ni esté conectado, vence la oferta y ofrece automáticamente el viaje al siguiente candidato disponible (o pasa el viaje a `SIN_CHOFERES_DISPONIBLES`).
+- **Comprobación:**
+  - Automatizada: `"vencimiento automático en servidor vence la oferta aunque el chofer no consulte..."` en [`tests/ms-viajes/integracion.test.ts`](../tests/ms-viajes/integracion.test.ts#L46-L75).
+  - En vivo: conectar a `carlos`, confirmar un viaje como `ana`, cerrar la ventana de `carlos` inmediatamente y esperar `VIGENCIA_OFERTA_MS` (`30s` por defecto): el viaje pasa al siguiente chofer o a `sin_choferes_disponibles` sin acción del cliente.
 
-### 3.6 Carga de 500 choferes corriendo, con medición de latencia y lag antes y después (Sección 6.6 y Bloque 7)
+### 4.5 Intento de ver la ubicación de un viaje ajeno, rechazado `403` (Sección 6.4 y Bloque 5)
 
-- **Tarea pesada del proyecto:** Recepción sostenida de ubicaciones de **500 choferes cada 2 segundos (`250 req/s`)** en paralelo con búsquedas de cercanos y asignaciones de viaje.
-- **Comparación implementada ([ADR 0005](adr/0005-tarea-pesada.md) y [ADR 0041](adr/0041-mantener-busqueda-haversine-postgresql.md)):**
-  - **Versión ingenua (`FLOTA_BUSQUEDA_MODO=ingenua`, bloqueada en `NODE_ENV=production`):** lee toda la tabla `ubicacion_actual` sin *bounding box* SQL y filtra/calcula distancias en Node.js.
-  - **Versión final optimizada (`FLOTA_BUSQUEDA_MODO=optimizada`):** prefiltra en PostgreSQL mediante *bounding box* indexado por B-Tree `(latitud, longitud)` (`idx_ubicacion_actual_estado_lat_lng`), calcula `distancia_metros` en SQL y recorta a `LIMIT 100`.
-- **Instrumentación del event loop:** `monitorEventLoopDelay` de `node:perf_hooks` y uso de memoria (`rss`, `heapUsed`, `external`, `arrayBuffers`) en [`src/ms-flota/mediciones.ts`](../src/ms-flota/mediciones.ts), habilitados con [`carga/docker-compose.mediciones.yml`](../carga/docker-compose.mediciones.yml).
-- **Cómo ejecutar la comparación en vivo:**
+- **Regla:** Solo el pasajero titular o el chofer asignado pueden consultar el viaje o la ubicación aproximada; cualquier actor ajeno recibe `403`.
+- **Comprobación:**
+  - Automatizada: [`tests/ms-flota/http.test.ts`](../tests/ms-flota/http.test.ts#L53), [`tests/ms-viajes/http.test.ts`](../tests/ms-viajes/http.test.ts#L261), [`tests/ms-viajes/seguridad-rbac.test.ts`](../tests/ms-viajes/seguridad-rbac.test.ts#L304) y [`tests/e2e/e2e.test.ts`](../tests/e2e/e2e.test.ts#L76).
+  - Manual con HTTP (`JWT_MODO=real`): ejecutar [`requests/seguridad-rbac.http`](../requests/seguridad-rbac.http) (Sección 3).
 
-```powershell
-# 1. Levantar con override de Nginx/proveedores locales + telemetría de ms-flota en modo INGENUA
-$env:FLOTA_BUSQUEDA_MODO = "ingenua"
-docker compose -f docker-compose.yml -f carga/docker-compose.k6.yml -f carga/docker-compose.mediciones.yml up -d --build --wait
-node carga/simulador.mjs --duracion-segundos 60 --incluir-asignacion --etiqueta "ingenua-60s"
+### 4.6 Carga de 500 choferes, comparación ingenua vs. optimizada y Grafana + k6 (Sección 6.6 y Bloque 7)
 
-# 2. Repetir con la estrategia FINAL OPTIMIZADA
-$env:FLOTA_BUSQUEDA_MODO = "optimizada"
-docker compose -f docker-compose.yml -f carga/docker-compose.k6.yml -f carga/docker-compose.mediciones.yml up -d --force-recreate --wait
-node carga/simulador.mjs --duracion-segundos 60 --incluir-asignacion --etiqueta "optimizada-60s"
-Remove-Item Env:FLOTA_BUSQUEDA_MODO
+- **Tarea pesada:** 500 choferes enviando ubicación cada 2s (`250 req/s`) en paralelo con búsquedas, sondas y flujo integrado de solicitud hasta asignación ([ADR 0005](adr/0005-tarea-pesada.md), [ADR 0041](adr/0041-mantener-busqueda-haversine-postgresql.md)).
+  - **Ingenua (`FLOTA_BUSQUEDA_MODO=ingenua`, bloqueada en producción):** lee toda `ubicacion_actual` y calcula Haversine/ordenamiento en Node.js.
+  - **Optimizada (`FLOTA_BUSQUEDA_MODO=optimizada`):** prefiltra con *bounding box* indexado B-Tree en PostgreSQL, calcula distancia en SQL y aplica `LIMIT 100`.
+- **Cómo reproducir la comparativa (`ingenua` vs `optimizada` + asignación):**
+  ```powershell
+  $env:FLOTA_BUSQUEDA_MODO = "ingenua"
+  docker compose -f docker-compose.yml -f carga/docker-compose.k6.yml -f carga/docker-compose.mediciones.yml up -d --build --wait
+  node carga/simulador.mjs --duracion-segundos 60 --incluir-asignacion --etiqueta "ingenua-60s"
 
-# 3. Al terminar, restaurar el stack normal
-npm.cmd run carga:grafana:down
-```
+  $env:FLOTA_BUSQUEDA_MODO = "optimizada"
+  docker compose -f docker-compose.yml -f carga/docker-compose.k6.yml -f carga/docker-compose.mediciones.yml up -d --force-recreate --wait
+  node carga/simulador.mjs --duracion-segundos 60 --incluir-asignacion --etiqueta "optimizada-60s"
+  Remove-Item Env:FLOTA_BUSQUEDA_MODO
+  npm.cmd run carga:grafana:down
+  ```
+- **Cómo ejecutar la prueba de estrés `k6` de 100 usuarios viendo métricas en vivo en Grafana:**
+  ```powershell
+  npm.cmd run carga:k6:demo
+  ```
+  Levanta Prometheus + Grafana, abre <http://localhost:3300> con el tablero provisionado, ejecuta `k6` (`carga/k6/carga-100-usuarios.js`) y restaura automáticamente Nginx y `ms-tarifas` al presionar Enter. Tablas y resultados en [`docs/mediciones.md`](mediciones.md).
 
-Los resultados completos de 3 repeticiones, hipótesis, entorno, percentiles `p50`/`p95`/`p99`, `monitorEventLoopDelay`, RSS/heap y pruebas complementarias con `k6` están registrados en [`docs/mediciones.md`](mediciones.md).
+### 4.7 Variante obligatoria A (Precio dinámico) y su condición de carrera (Sección 6.7.A)
 
-### 3.7 Variante obligatoria A (Precio dinámico por demanda) y su condición de carrera (Sección 6.7.A)
-
-- **Reglas implementadas:**
-  - La tarifa sube según disponibilidad de choferes, solicitudes activas por zona, lluvia (con caché de 15 min) y franja horaria, aplicando límites configurables (`multiplicador_minimo` y `multiplicador_maximo`) en [`src/ms-tarifas/dominio.ts`](../src/ms-tarifas/dominio.ts).
-  - La regla es configurable y versionada por `ADMINISTRADOR` mediante `GET /reglas/demanda` y `PUT /reglas/demanda`.
-  - El pasajero ve el multiplicador y desglose antes de confirmar; la estimación tiene vigencia de 3 minutos y al confirmar (`POST /viajes`) el precio y el snapshot de factores quedan congelados y auditables vía `GET /viajes/:idViaje/auditoria-tarifa` (`SOPORTE` / `ADMINISTRADOR`).
-- **Condición de carrera propia:** Si la demanda o la regla cambian mientras el pasajero confirma, el viaje conserva exactamente el precio y multiplicador de la estimación que vio (y nunca se recalcula al vuelo sobre viajes ya confirmados).
-- **Cómo demostrarlo:**
-  - Tests: [`tests/ms-tarifas/dominio.test.ts`](../tests/ms-tarifas/dominio.test.ts) (`"calcula y audita lluvia, disponibilidad, demanda y franja horaria"`, `"GestionarReglaDemanda versiona nuevas reglas sin alterar estimaciones previas..."`, `"DEV-001: CrearEstimacion aplica simulación..."`) y [`tests/ms-viajes/integracion.test.ts`](../tests/ms-viajes/integracion.test.ts#L10) (`"confirmación conserva exactamente precio e idempotencia..."`).
-  - En la UI (con `MODO_DESARROLLADOR=true`, bloqueado en `NODE_ENV=production`): activar **Modo dev** en la vista de Pasajero, simular lluvia o alta demanda para observar el cambio del multiplicador en una estimación nueva, confirmar, cambiar los factores nuevamente y comprobar que el viaje confirmado mantiene el precio aceptado y su auditoría intacta.
+- **Reglas:** Disponibilidad, demanda por zona, lluvia (caché 15 min) y franja horaria, acotados por `[multiplicador_minimo, multiplicador_maximo]`, con estimación válida por 3 minutos (`409 ESTIMACION_VENCIDA` si expira) y congelamiento al confirmar (`POST /viajes`).
+- **Condición de carrera propia:** Si cambia el clima, la demanda o la versión de regla entre la estimación y la confirmación (o después), el viaje confirmado conserva exactamente el precio y snapshot aceptados ([`tests/ms-tarifas/dominio.test.ts`](../tests/ms-tarifas/dominio.test.ts), [`tests/ms-viajes/integracion.test.ts`](../tests/ms-viajes/integracion.test.ts#L10)).
 
 ---
 
-## 4. Verificación de los 8 bloques comunes obligatorios (Sección 4 del enunciado)
+## 5. Verificación de los 8 bloques comunes obligatorios (Sección 4 del enunciado)
 
-| Bloque | Qué exige el enunciado | Implementación en Viapp | Cómo demostrarlo el día de la evaluación |
+| Bloque | Qué exige el enunciado | Implementación en Viapp | Cómo verificarlo |
 |---|---|---|---|
-| **1. Proyecto, dependencias y arranque** | Node.js 22, Express, `package-lock.json`, Docker Compose y scripts `npm` reproducibles. | [`package.json`](../package.json), [`package-lock.json`](../package-lock.json), [`docker-compose.yml`](../docker-compose.yml), [`scripts/setup.mjs`](../scripts/setup.mjs), [`scripts/seed.mjs`](../scripts/seed.mjs). | Ejecutar la secuencia de clon limpio (Sección 1) y verificar scripts `setup`, `seed`, `build`, `test`, `lint`, `viajes`, `tarifas`, `flota`. |
-| **2. Arquitectura hexagonal** | Dominio libre de Express/`pg`; dependencias detrás de puertos con adaptador real y en memoria; composición aislada. | `src/ms-*/dominio.ts` sin imports de infraestructura; puertos con adaptadores `*Postgres` y `*Memoria`; composición en `src/ms-*/servidor.ts`. | Ejecutar `npm.cmd run lint:arquitectura` ([`scripts/verificar-arquitectura.mjs`](../scripts/verificar-arquitectura.mjs)) y los tests unitarios de dominio sin levantar DB ni HTTP. |
-| **3. Configuración y ciclo de vida** | Variables de entorno validadas al arrancar (fallo explícito), `/health` separado de `/ready`, apagado ordenado `SIGTERM`. | Validación al inicio en `src/ms-*/servidor.ts` y [`crearValidadorJwtDesdeEntorno`](../src/compartido/jwt-falso.ts#L28-L46); `/health` vs `/ready` (`SELECT 1`); `process.once("SIGTERM", cerrar)`. | 1) Arrancar sin variable obligatoria (ver comando abajo) y mostrar error claro + exit `!= 0`.<br>2) Comparar `/health` vs `/ready/*` (deteniendo `postgres`).<br>3) Enviar `SIGTERM` y revisar logs de cierre limpio. |
-| **4. Manejo de errores y observabilidad** | Formato único de error sin stack traces ni SQL crudo; logs JSON; correlación asíncrona sin pasar IDs por parámetros. | [`errorHttp`](../src/ms-viajes/http.ts#L56-L74), [`manejarErrorCuerpoHttp`](../src/compartido/seguridad-http.ts), [`observabilidad.ts`](../src/compartido/observabilidad.ts) (`X-Trace-Id`, W3C `traceparent`, contexto asíncrono OTel y `registrarLogEstructurado`). | Provocar falla (`requests/fallas.http` con `docker compose stop ms-flota` o body inválido `400`/`413`) y mostrar respuesta JSON limpia + log JSON + traza en Jaeger (`http://localhost:16686/`) buscando por `X-Trace-Id` / `traceId`. |
-| **5. Seguridad** | Auth JWT/sesiones, RBAC (≥3 roles), autorización por recurso (`403`/`404`), validación estricta de entrada, SQL parametrizado, rate limit `429`, encabezados/CORS, `npm audit`. | `ValidadorJwtJwks` RS256 + `auth-emulator` (`scrypt`), 4 roles RBAC, rechazo de campos extra y límites `10kb`/`20kb`, SQL parametrizado `$1..$n`, `nginx.conf` (`limit_req` `429`, CSP estricta, `X-Frame-Options`, bloqueo `/interno/*`), `cors` innecesario en mismo origen Nginx. | Ejecutar `requests/seguridad-rbac.http` (con `JWT_MODO=real`), [`tests/ms-viajes/seguridad-rbac.test.ts`](../tests/ms-viajes/seguridad-rbac.test.ts), [`tests/compartido/seguridad-http.test.ts`](../tests/compartido/seguridad-http.test.ts), [`tests/e2e/gateway-config.test.ts`](../tests/e2e/gateway-config.test.ts), [`tests/playwright/seguridad-hardening.spec.ts`](../tests/playwright/seguridad-hardening.spec.ts) y `npm.cmd audit --omit=dev`. |
-| **6. Concurrencia e idempotencia** | ADR de carreras, test ≥50 pedidos concurrentes verificando estado final, idempotencia (`Clave-Idempotencia`) en creación y cobro. | [ADR 0033](adr/0033-asignacion-concurrente-postgresql.md), [ADR 0035](adr/0035-cobro-simulado-recuperable.md), `AsignadorAtomicoPostgres`, `EjecutorIdempotentePostgres` (`pg_advisory_xact_lock`). | Correr [`tests/ms-viajes/dominio.test.ts`](../tests/ms-viajes/dominio.test.ts) y [`tests/ms-viajes/postgres.test.ts`](../tests/ms-viajes/postgres.test.ts) (50 aceptaciones, cancelación concurrente, 10 confirmaciones idempotentes paralelas y cobro único). |
-| **7. Event loop y tareas pesadas** | Versión ingenua vs final medida con carga sostenida, `p50`/`p95`/`p99`, req/s, `monitorEventLoopDelay` y memoria, con hipótesis y conclusión. | `FLOTA_BUSQUEDA_MODO=ingenua` vs `optimizada`, `src/ms-flota/mediciones.ts`, `carga/simulador.mjs`, `carga/k6/`, [`docs/mediciones.md`](mediciones.md). | Correr la comparativa de la sección 3.6 y mostrar las tablas y conclusiones reproducibles en [`docs/mediciones.md`](mediciones.md). |
-| **8. Tests (3 niveles)** | Comando único con tests de dominio (sin DB/HTTP), integración contra PostgreSQL real y seguridad/concurrencia. | `npm.cmd test` ejecuta todos los niveles bajo `dist-tests/tests/**/*.test.js`. | Ejecutar `npm.cmd test` (y con `DATABASE_URL` + `E2E_BASE_URL` para activar PostgreSQL y Gateway), además de `npm.cmd run test:pw`. |
+| **1. Proyecto, dependencias y arranque** | Node.js 22, Express, `package-lock.json`, Docker Compose y scripts `npm` reproducibles. | [`package.json`](../package.json), [`package-lock.json`](../package-lock.json), [`docker-compose.yml`](../docker-compose.yml), [`scripts/setup.mjs`](../scripts/setup.mjs), [`scripts/seed.mjs`](../scripts/seed.mjs). | Seguir la Sección 1 (clon limpio + `docker compose up --build -d --wait`) y validar los scripts en `package.json`. |
+| **2. Arquitectura hexagonal** | Dominio libre de Express/`pg`; puertos con adaptador real y en memoria; composición aislada. | `src/ms-*/dominio.ts` sin imports de infraestructura; puertos `*Postgres` y `*Memoria`; composición en `src/ms-*/servidor.ts`. | Ejecutar `npm.cmd run lint:arquitectura` y `npm.cmd test` (dominio corre sin levantar DB ni HTTP). |
+| **3. Configuración y ciclo de vida** | Variables obligatorias validadas al iniciar, `/health` separado de `/ready`, apagado limpio `SIGTERM`. | Validación de arranque en `src/ms-*/servidor.ts` y [`jwt-falso.ts`](../src/compartido/jwt-falso.ts#L28-L46); `/ready` ejecuta `SELECT 1`; `process.once("SIGTERM", cerrar)`. | 1) Arrancar sin variable obligatoria (comando abajo).<br>2) Detener `postgres` y comparar `/health` (`200`) vs `/ready/*` (`503`).<br>3) `docker compose stop ms-viajes` y revisar logs de cierre. |
+| **4. Manejo de errores y observabilidad** | Formato único sin stack traces ni SQL; logs JSON; correlación asíncrona sin pasar IDs a mano. | [`errorHttp`](../src/ms-viajes/http.ts#L56-L74), [`seguridad-http.ts`](../src/compartido/seguridad-http.ts), [`observabilidad.ts`](../src/compartido/observabilidad.ts) (`X-Trace-Id`, W3C `traceparent`, OTel y logs JSON). | Ejecutar [`requests/fallas.http`](../requests/fallas.http) deteniendo `ms-flota` y comprobar `503` limpio + logs JSON + traza roja en Jaeger (`http://localhost:16686/`). |
+| **5. Seguridad** | Auth JWT, RBAC (≥3 roles), autorización por recurso (`403`/`404`), validación estricta, SQL parametrizado, rate limit `429`, headers/CORS, `npm audit`. | `ValidadorJwtJwks` RS256 + `auth-emulator`, 4 roles RBAC, límites `10kb`/`20kb`, rechazo de campos extra, SQL `$1..$n`, `nginx.conf` (`limit_req`, CSP estricta, bloqueo `/interno/*`). | Correr [`requests/seguridad-rbac.http`](../requests/seguridad-rbac.http) (`JWT_MODO=real`), [`seguridad-rbac.test.ts`](../tests/ms-viajes/seguridad-rbac.test.ts), [`seguridad-hardening.spec.ts`](../tests/playwright/seguridad-hardening.spec.ts) y `npm.cmd audit --omit=dev`. |
+| **6. Concurrencia e idempotencia** | ADR de carreras, test ≥50 pedidos concurrentes, idempotencia (`Clave-Idempotencia`) en creación y cobro. | [ADR 0033](adr/0033-asignacion-concurrente-postgresql.md), [ADR 0035](adr/0035-cobro-simulado-recuperable.md), `AsignadorAtomicoPostgres`, `EjecutorIdempotentePostgres` (`pg_advisory_xact_lock`). | Correr [`tests/ms-viajes/dominio.test.ts`](../tests/ms-viajes/dominio.test.ts) y el comando PostgreSQL de la Sección 1 sobre [`tests/ms-viajes/postgres.test.ts`](../tests/ms-viajes/postgres.test.ts). |
+| **7. Event loop y tareas pesadas** | Versión ingenua vs final medida con carga sostenida, `p50`/`p95`/`p99`, req/s, `monitorEventLoopDelay` y memoria. | `FLOTA_BUSQUEDA_MODO`, `src/ms-flota/mediciones.ts`, `carga/simulador.mjs`, `carga/k6/`, [`docs/mediciones.md`](mediciones.md). | Ejecutar los pasos de la Sección 4.6 y verificar las tablas comparativas en [`docs/mediciones.md`](mediciones.md). |
+| **8. Tests (3 niveles)** | Comando único con tests de dominio, integración real PostgreSQL y seguridad/concurrencia. | `npm.cmd test` + ejecución de `postgres.test.js` contra Compose PostgreSQL + `test:e2e` + `test:pw`. | Seguir el Paso 3 de la Sección 1. |
 
-### Demostraciones rápidas de Bloque 3, Bloque 4 y Bloque 5
+### Comprobaciones rápidas de Bloque 3 y Bloque 4
 
-**1. Falla explícita al faltar una variable de entorno (Bloque 3):**
+**1. Falla explícita al faltar variable obligatoria (Bloque 3):**
 ```powershell
-# Debe fallar al instante indicando qué variable falta y salir con código != 0
 node -e "const { spawnSync } = require('node:child_process'); const r = spawnSync('node', ['dist/ms-tarifas/servidor.js'], { env: { PATH: process.env.PATH, JWT_MODO: 'real' }, encoding: 'utf8' }); console.log('exit:', r.status); console.error(r.stderr);"
 ```
 
-**2. Apagado ordenado ante `SIGTERM` (Bloque 3):**
+**2. Apagado ordenado `SIGTERM` (Bloque 3):**
 ```powershell
 docker compose stop ms-viajes
 docker compose logs ms-viajes --tail 20
 docker compose start ms-viajes
 ```
 
-**3. Caída controlada de dependencia, respuesta `503` y correlación en Jaeger (Bloque 4):**
-Con `JWT_MODO=falso`, abrir [`requests/fallas.http`](../requests/fallas.http) en VS Code:
-1. Enviar **1.3 Pasajero solicita cotización de viaje** (`201 Created`).
-2. Detener `ms-flota`: `docker compose stop ms-flota`.
-3. Verificar `GET http://localhost:8080/ready/flota` (`502` desde Nginx; mientras `/ready/viajes` y `/ready/tarifas` siguen en `200`) y enviar la solicitud **2.2** de `requests/fallas.http` → responde **`503 DEPENDENCIA_NO_DISPONIBLE`** sin exponer stack traces ni SQL.
-4. Copiar el encabezado `X-Trace-Id` devuelto en la respuesta HTTP y comprobar la traza en rojo en <http://localhost:16686/> (`Service: ms-tarifas`, `Operation: POST /viajes/estimacion`) y los logs JSON en `docker compose logs ms-tarifas --tail 30`.
-5. Recuperar Flota: `docker compose start ms-flota` y comprobar `Invoke-RestMethod http://localhost:8080/ready/flota`.
-
-**4. Pruebas de seguridad, RBAC y rate limit (Bloque 5):**
-Con `JWT_MODO=real`, abrir [`requests/seguridad-rbac.http`](../requests/seguridad-rbac.http) y ejecutar primero **0.5, 0.6 y 0.7** para emitir tokens RS256 actuales y luego las secciones **1 a 4**:
-- `200 / 201`: acceso válido por rol.
-- `401`: sin token, token adulterado (`0.8`) o expirado (`0.9`).
-- `403`: rol incorrecto (ej. pasajero invocando operación de chofer o chofer consultando reglas de tarifa) o acceso a un viaje ajeno.
-- `404`: rutas internas (`/interno/*`, `/estimaciones/*`) bloqueadas por Nginx.
-- Encabezados de seguridad y CSP en `/health` (`X-Content-Type-Options`, `X-Frame-Options: DENY`, `Content-Security-Policy`) y verificación de dependencias con `npm.cmd audit --omit=dev`.
+**3. Caída controlada de dependencia (`503`) y traza roja en Jaeger (Bloque 4, con `JWT_MODO=falso`):**
+1. Abrir [`requests/fallas.http`](../requests/fallas.http) en VS Code y ejecutar **1.3** (`201 Created`).
+2. Detener Flota: `docker compose stop ms-flota`.
+3. Comprobar `GET http://localhost:8080/ready/flota` (`502`, mientras `/ready/viajes` y `/ready/tarifas` siguen `200`) y ejecutar **2.2** → responde **`503 DEPENDENCIA_NO_DISPONIBLE`** sin stack traces ni SQL.
+4. Copiar el `X-Trace-Id` de la respuesta y buscarlo en <http://localhost:16686/> (`Service: ms-tarifas`) + `docker compose logs ms-tarifas --tail 20`.
+5. Restaurar: `docker compose start ms-flota`.
 
 ---
 
-## 5. Artefactos de proceso y ataque cruzado
+## 6. Documentación del repositorio y entorno para ataque cruzado
 
-### 5.1 Mapa de documentación obligatoria (Secciones 2.5 y 7)
-
-| Requisito del PDF | Archivo en el repositorio | Contenido cubierto |
+| Requisito | Archivo | Contenido |
 |---|---|---|
-| README principal | [`README.md`](../README.md) | Descripción en 5 líneas, clon limpio, comandos, roles/cuentas de prueba e índice. |
-| Modelo de dominio | [`docs/modelo.md`](modelo.md) | Entidades, máquinas de estado, invariantes y diagrama. |
-| Contrato de API | [`docs/api.md`](api.md) | Endpoints públicos e internos, códigos HTTP, respuestas y sobres de error. |
-| ADRs (mínimo 6 con alternativas descartadas) | [`docs/adr/`](adr/README.md) | Incluye los 5 obligatorios ([0001](adr/0001-modulos.md) módulos, [0002](adr/0002-persistencia.md) persistencia, [0003](adr/0003-autorizacion.md) autorización, [0004](adr/0004-asignacion.md)/[0033](adr/0033-asignacion-concurrente-postgresql.md) asignación concurrente, [0005](adr/0005-tarea-pesada.md)/[0041](adr/0041-mantener-busqueda-haversine-postgresql.md) tarea pesada) + [0006](adr/0006-precio-dinamico.md)/[0021](adr/0021-regla-inicial-precio-dinamico.md) (Variante A), [0042](adr/0042-websocket-tiempo-real.md) (WebSocket) y decisiones complementarias. |
-| Informe de medición | [`docs/mediciones.md`](mediciones.md) | Hipótesis previas con números, entorno, comandos reproducibles, tablas de 3 repeticiones (`p50`/`p95`/`p99`, event loop, RSS/heap) y conclusiones. |
-| Bitácora de ataque cruzado | [`docs/ataque.md`](ataque.md) | Guía de entorno reproducible, alcance permitido/prohibido y registro estructurado de intentos y respuestas. |
-| Historial de trabajo | Historial Git del repositorio | Commits distribuidos de los tres integrantes y pull requests revisados. |
+| Guía principal | [`README.md`](../README.md) | Clon limpio, scripts, topología, cuentas de prueba e índice general. |
+| Modelo y API | [`docs/modelo.md`](modelo.md) · [`docs/api.md`](api.md) | Entidades, máquinas de estado, invariantes y contrato HTTP/WS consolidado. |
+| ADRs (mín. 6) | [`docs/adr/`](adr/README.md) | Módulos (`0001`), persistencia (`0002`), autorización (`0003`), asignación (`0004`/`0033`), tarea pesada (`0005`/`0041`), Variante A (`0006`/`0021`), WebSocket (`0042`), etc. |
+| Mediciones | [`docs/mediciones.md`](mediciones.md) | Hipótesis, entorno, comparativa ingenua vs. optimizada, asignación bajo carga y stress `k6`. |
+| Temas especiales | [`docs/temas-catedra.md`](temas-catedra.md) · [`docs/demo-microservicios.md`](demo-microservicios.md) · [`docs/demo-observabilidad.md`](demo-observabilidad.md) | Temas 4 (microservicios), 18 (OTel/Jaeger), 19 (JWKS/RBAC) y 20 (WebSocket). |
+| Seguridad | [`docs/ataque.md`](ataque.md) | Alcance de ataque cruzado y registro estructurado de hallazgos/defensas. |
 
-### 5.2 Entorno para fase de ataque cruzado (Sección 8)
-
-Cuando corresponda exponer el entorno para evaluación de caja negra:
-1. Configurar `JWT_MODO=real` en `.env` y levantar con `docker compose up -d --build --wait`.
-2. Exponer únicamente el gateway (`http://localhost:8080`) y, si se proveen tokens de prueba, el emulador (`http://localhost:9099` / `/auth/token`), manteniendo PostgreSQL y puertos internos cerrados.
-3. Registrar tanto los ataques realizados como los hallazgos recibidos (causa raíz, commit de corrección y test automatizado de regresión) en [`docs/ataque.md`](ataque.md).
+Para pruebas de caja negra / ataque cruzado: configurar `JWT_MODO=real` en `.env`, levantar `docker compose up -d --build --wait`, y exponer únicamente `http://localhost:8080` (y `http://localhost:9099` si corresponde emitir tokens de prueba), manteniendo PostgreSQL y los microservicios internos cerrados.
 
 ---
 
-## 6. Diagnóstico rápido si algo falla
+## 7. Diagnóstico rápido si algo falla
 
-- `docker compose ps`: comprobar que los 7 contenedores figuren activos o `healthy`.
-- `docker compose logs ms-viajes ms-tarifas ms-flota auth-emulator`: revisar errores de inicio, variables de entorno o logs JSON.
-- Error `401 TOKEN_INVALIDO`: verificar que `JWT_MODO` en `.env` coincida con el tipo de token usado (`real` para `/auth/login`, `/auth/token` y `test:pw:demo`; `falso` para tokens `falso.*` de `flujo-e2e.http` y `fallas.http`) y recrear `ms-viajes`, `ms-tarifas` y `ms-flota`.
-- Error `No hay chofer disponible`: iniciar sesión como `carlos`, habilitar ubicación y conectarlo, o comprobar que su ubicación sea reciente y no tenga un viaje activo previo.
-- Más detalle técnico de contratos y arquitectura: [`docs/api.md`](api.md), [`docs/modelo.md`](modelo.md), [`docs/temas-catedra.md`](temas-catedra.md), [`docs/demo-microservicios.md`](demo-microservicios.md) y [`docs/demo-observabilidad.md`](demo-observabilidad.md).
+- **`docker compose ps`:** comprobar que los 7 servicios estén `Up (healthy)`.
+- **Error `401 TOKEN_INVALIDO`:** verificar que `JWT_MODO` en `.env` coincida con la prueba elegida (`real` para navegador/login RS256, `test:pw:demo` y `seguridad-rbac.http`; `falso` para `test:e2e`, `flujo-e2e.http` y `fallas.http`) y recrear `ms-viajes`, `ms-tarifas` y `ms-flota`.
+- **Error `No hay chofer disponible` o `test:pw:demo` falla por viaje previo:** iniciar sesión como `carlos`, verificar su ubicación/disponibilidad, o limpiar viajes activos de prueba recreando el volumen con `docker compose down -v && docker compose up -d --build --wait`.
+- **Pruebas de PostgreSQL con `ECONNREFUSED localhost:5434`:** `docker-compose.yml` no expone el puerto `5434` al host por seguridad; ejecutá el comando `docker run --rm --network repo-appweb-viajes-grupo1_default ...` detallado en la Sección 1 Paso 3.
